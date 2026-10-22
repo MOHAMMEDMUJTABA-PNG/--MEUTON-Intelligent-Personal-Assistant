@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # MEUTON — Local AI Assistant with Persistent Memory, Action Engine, Voice & Personality
 
 A personal AI assistant that runs entirely on your machine using Ollama and Qwen3, with SQLite-based persistent memory, an allowlisted action engine for safe Windows automation, local voice I/O, a coding agent, and a JARVIS-style personality.
@@ -456,3 +457,7 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 ## License
 
 Personal project — MIT License
+=======
+# mohammed-mujtaba
+just for pratice
+>>>>>>> origin/main
