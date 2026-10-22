@@ -1,0 +1,27 @@
+ollama>=0.4.0
+python-dotenv>=1.0.0
+faster-whisper>=1.2.1
+sounddevice>=0.5.6
+pyttsx3>=2.99
+
+# Declared during Phase 3 Step 0 (2026-10-12). These distributions were already
+# installed and verified in .venv before declaring them; minimums match the
+# verified installed versions so a fresh install reproduces the working setup.
+# pywin32/comtypes: Windows TTS and native notifications.
+# requests/PyYAML: HTTP and configuration support.
+# numpy: required by the faster-whisper and Piper audio pipelines.
+# vosk/websockets: installed in .venv; reserved for wake-word streaming.
+pywin32>=312
+comtypes>=1.4.17
+vosk>=0.3.45
+websockets>=17.2
+requests>=2.34.2
+PyYAML>=6.0.3
+numpy>=2.5.3
+
+# Phase 3.1: Semantic memory (local embeddings + vector similarity)
+faiss-cpu>=1.7.4
+onnxruntime>=1.18.0
+transformers>=4.44.0
+huggingface-hub>=0.24.0
+sentence-transformers>=3.0.0

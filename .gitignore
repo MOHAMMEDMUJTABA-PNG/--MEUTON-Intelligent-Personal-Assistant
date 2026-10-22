@@ -1,0 +1,331 @@
+# Git ignore patterns for MEUTON
+# This file specifies intentionally untracked files that Git should ignore.
+# It's commonly used by developers to avoid committing temporary files,
+# build artifacts, and other environment-specific files.
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~/*
+.DS_Store
+Thumbs.db
+
+# Environment files
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+.env.example
+
+# Virtual environment
+.venv/
+venv/
+ENV/
+env/
+
+# Python compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+.share/
+.installed.cfg
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+
+# Database files
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+
+# Cache files
+.cache/
+*.cache
+httpx_cache/
+.pytest_cache/
+
+# Test and coverage files
+*.coverage
+.coverage.xml
+coverage.html
+htmlcov/
+pytest_cache/
+test-report/
+
+# Documentation
+*.md.bak
+*.md.backup*
+*.md.orig
+
+# Backup and temporary files
+*.bak
+*.backup
+*.old
+*.temp
+*.tmp
+
+# Audio and video files
+*.wav
+*.mp3
+*.mp4
+*.avi
+*.mov
+*.flv
+
+# Log files
+*.log
+*.logs
+
+# Config files
+*.conf
+*.config
+
+# System files
+Windows/
+.DS_Store
+Thumbs.db
+
+# Python profiling
+*.prof
+*.pstats
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Kaggle notebooks
+.kaggle/
+
+# Local files
+local/
+
+# Session files
+Session.vim
+Session_*.vim
+
+# Editor swap files
+*.swp
+*.swo
+
+# Compiled Python files
+*.pyc
+__pycache__/
+
+# IDE files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+*.apidoc
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Terraform
+terraform.tfstate*
+
+# Git merged files
+*.orig
+*.merge
+
+# Downloaded files
+*.url
+*.download
+
+# Temporary files
+*tmp*
+*temp*
+*swp*
+*backup*
+
+# Output files
+output/
+results/
+
+# Build artifacts
+dist/
+build/
+distribute/
+
+# Python - Byte-compiled archives
+*.pyc
+__pycache__/
+*.pyo
+
+# Coverage
+.coverage
+htmlcov/
+
+# Tests
+*.pyc
+__pycache__/
+.pytest_cache/
+
+# Jupyter
+.ipynb_checkpoints
+
+# Environments
+.env
+.venv
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Logs
+*.log
+*.logs
+
+# Config files
+*.conf
+*.config
+
+# Backup and temporary files
+*.bak
+*.backup
+*.old
+*.temp
+
+# Audio and video files
+*.wav
+*.mp3
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+
+# Virtual environment
+.venv/
+venv/
+ENV/
+env/
+
+# System files
+Windows/
+Thumbs.db
+
+# Python profiling
+*.prof
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Temporary files
+*tmp*
+*temp*
+*swp*
+
+# Output files
+output/
+results/
+
+# Build artifacts
+dist/
+build/
+distribute/
+
+# Additional local backups and development artifacts
+*.bak*
+*.backup*
+*.faiss
+*.vec
+debug*.py
+debug*.txt
+gui_test_*.txt
+gui_output*.txt
+installed_packages.txt
+main_copy.txt
+MEMORY.md
+MEMORY.md.*
+ARCHITECTURE.md.bak*
+PHASE.md.bak*
+requirements.txt.bak*
+Continue
+workspace/
+
+# Additional local backups and development artifacts
+*.bak*
+*.backup*
+*.faiss
+*.vec
+debug*.py
+debug*.txt
+gui_test_*.txt
+gui_output*.txt
+installed_packages.txt
+main_copy.txt
+MEMORY.md
+MEMORY.md.*
+ARCHITECTURE.md.bak*
+PHASE.md.bak*
+requirements.txt.bak*
+Continue
+workspace/
+
+# Local debugging and generated artifacts
+meuton_voice_debug.zip
+fix_main_chat.py
+test_base_only.py
+test_regex2.py
+test_regex_verify.py
+voice_compare.py
+voice_test.py
+data/

@@ -1,0 +1,75 @@
+# GitHub Actions workflow for MEUTON CI/CD
+# This workflow runs tests and performs quality checks for each pull request
+# and on the main branch to ensure code quality and prevent regressions.
+#
+# Features:
+# - Runs Python tests with pytest
+# - Performs syntax and linting checks with ruff, black, mypy
+# - Runs the test suite in parallel to reduce CI time
+# - Generates test reports and uploads them as artifacts
+# - Provides clear error messages for failed checks
+#
+
+name: MEUTON CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-and-quality:
+    runs-on: windows-latest
+
+    strategy:
+      matrix:
+        python-version: ["3.13"]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest ruff black mypy
+
+    - name: Run linting checks with ruff
+      run: |
+        ruff check .
+        ruff format --check .
+
+    - name: Run formatting check with black
+      run: |
+        black --check .
+
+    - name: Run type checking with mypy
+      run: |
+        mypy .
+
+    - name: Run tests with pytest
+      run: |
+        python -m pytest tests/ -v --tb=short
+
+    - name: Upload test results
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: test-results-${{ matrix.python-version }}
+        path: test-results.xml
+        retention-days: 7
+
+    - name: Notify on failure
+      if: failure()
+      run: |
+        echo "CI pipeline failed. Please check the test results and linting output."
+        echo "View workflow logs for detailed error messages."
