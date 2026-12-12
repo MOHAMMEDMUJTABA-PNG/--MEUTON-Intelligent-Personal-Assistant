@@ -80,9 +80,6 @@ Single developer/power user (Mujtaba) on Windows 10/11 who wants:
 | Humor/jokes system | ✅ | Learn from user-provided examples, avoid repetition |
 | JARVIS-style comebacks | ✅ | Context-aware witty responses |
 | Tone switching | ✅ | Friendly/Witty/Sarcastic/Serious/Supportive modes |
-| Saba coaching mode | ✅ | Conversation starters, compliments, date invitation practice |
-| Saba conversation mode | ✅ | Simulated Saba replies when she agrees |
-| Consent flow | ✅ | Saba must agree; no impersonation; no external contact |
 | Custom jokes | ✅ | `joke "situation: text"` command, `jokes` list, `delete joke <id>` |
 
 ### 8. Advanced Memory (Phase 3 — ❌ Not Implemented)
@@ -150,7 +147,6 @@ Single developer/power user (Mujtaba) on Windows 10/11 who wants:
 - ✅ Create, run, and debug Python code in sandboxed workspace
 - ✅ Execute bounded multi-step tasks with verification
 - ✅ JARVIS-style personality with customizable jokes
-- ✅ Saba coaching mode with consent flow
 - ✅ Owner authorization blocks unauthorized sensitive actions
 - ✅ All tests pass (73 original + ~60 new = ~133 total)
 - ✅ Zero external network calls except localhost:11434

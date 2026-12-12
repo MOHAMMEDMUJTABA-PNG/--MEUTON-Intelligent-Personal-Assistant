@@ -128,7 +128,7 @@ def test_list_actions():
     actions = engine.list_actions()
 
     assert len(actions) == len(ALL_ACTIONS)
-    assert len(actions) == 14  # 6 apps + 4 websites + 4 folders
+    assert len(actions) == 13  # 6 apps + 3 websites + 4 folders
     print("  ✅ List actions returns correct count")
 
 

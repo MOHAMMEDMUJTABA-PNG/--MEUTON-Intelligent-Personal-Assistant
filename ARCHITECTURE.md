@@ -5,20 +5,20 @@ Meuton is a modular, local-first AI assistant for Windows. The architecture sepa
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                          USER INTERFACE                                      │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────────┐   │
-│  │   Terminal  │  │   Voice I/O │  │  Saba Coach │  │   Future UI     │   │
-│  │  (main.py)  │  │ (voice/tts) │  │  (persona)  │  │  (Phase 4)      │   │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘  └────────┬────────┘   │
-└─────────┼────────────────┼────────────────┼──────────────────┼────────────┘
-          │                │                │                  │
-          ▼                ▼                ▼                  ▼
+│                          USER INTERFACE                                     │
+│  ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────────┐    │
+│  │    Terminal     │     │    Voice I/O    │     │      Future UI      │    │
+│  │    (main.py)    │     │   (voice/tts)   │     │     (Phase 4)       │    │
+│  └────────┬────────┘     └────────┬────────┘     └──────────┬──────────┘    │
+└───────────┼───────────────────────┼─────────────────────────┼───────────────┘
+            │                       │                         │
+            ▼                       ▼                         ▼
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                      COMMAND ROUTER (main.py)                               │
 │  ┌──────────────┬──────────────────┬──────────────┬────────────────────┐   │
 │  │ Explicit CMD │  Memory Patterns │ Action Pat.  │  Special Commands  │   │
 │  │ help/quit/.. │ remember/recall  │ open/launch  │ voice/tts/jokes/   │   │
-│  │ voice/tts/.. │ forget that...   │ go to/start  │ saba/coding        │   │
+│  │ voice/tts/.. │ forget that...   │ go to/start  │ coding             │   │
 │  └──────┬───────┴────────┬─────────┴───────┬──────┴─────────┬──────────┘   │
 └─────────┼────────────────┼────────────────┼────────────────┼───────────────┘
           │                │                │                │
@@ -59,7 +59,7 @@ Meuton is a modular, local-first AI assistant for Windows. The architecture sepa
 ### 1. Terminal Interface (`main.py`)
 **Responsibilities:**
 - REPL loop with `input()` / `print()`
-- Command routing priority: Explicit → Voice → Memory → Joke → Saba → Action → Coding → LLM Chat
+- Command routing priority: Explicit → Voice → Memory → Joke → Action → Coding → LLM Chat
 - Welcome/help messages with all command references
 - Error boundary (catches all exceptions, prints `[ERROR]`)
 - CLI argument parsing (`--voice`, `--tts`, `--no-tts`)
@@ -67,10 +67,9 @@ Meuton is a modular, local-first AI assistant for Windows. The architecture sepa
 **Key Classes:**
 - `MeutonApp` — Orchestrates Brain, Memory, Actions, Voice, TTS, Personality, Coding, Task Planner
 - `_handle_speak_command()` — Explicit speak / say quoted text requests (verbatim speech preservation)
-- `_handle_command()` — Explicit: `help`, `memories`, `forget`, `clear`, `stats`, `actions`, `voice`, `tts`, `jokes`, `saba`, `stop joking`, `joke more`, `exit`
+- `_handle_command()` — Explicit: `help`, `memories`, `forget`, `clear`, `stats`, `actions`, `voice`, `tts`, `jokes`, `stop joking`, `joke more`, `exit`
 - `_handle_memory_command()` — Regex: "remember that...", "what did I tell you...", "forget that..."
 - `_handle_joke_command()` — Comeback detection for "overacting", "lazy", "smart"
-- `_handle_saba_command()` — Saba coaching mode entry
 - `_handle_action()` — Delegates to `ActionEngine.parse_command()`
 - `_handle_chat()` — General chat with personality integration (applies serious mode tone without blocking chat)
 - `_search_relevant_memories()` — Pre-loads context for Brain
@@ -279,7 +278,6 @@ CREATE TABLE document_pages (...);
 - JARVIS-style humour and witty comebacks
 - Custom joke management (add/list/delete)
 - Tone mode switching (Witty, Friendly, Serious, Sarcastic, Supportive)
-- Saba coaching and conversation modes
 - Context-aware joke selection with repetition avoidance
 
 **Key Types:**

@@ -158,17 +158,7 @@
 | Joke frequency | ✅ | Configurable, avoids repetition |
 | Unicode for TTS | ✅ | All responses preserved |
 
-### 2.7 Saba Conversation Mode
-| Task | Status | Details |
-|------|--------|---------|
-| Coach mode | ✅ | Starters, compliments, invitation practice |
-| Handoff protocol | ✅ | Simulated Saba replies when she agrees |
-| Dual-persona | ✅ | Meuton + Saba personalities |
-| Consent flow | ✅ | Saba must agree; explicit identification |
-| No impersonation | ✅ | Never pretends to be user |
-| No external contact | ✅ | No messages/calls without explicit authorization |
-
-### 2.8 Phase 2 Tests (✅ All Passing)
+### 2.7 Phase 2 Tests (✅ All Passing)
 | Suite | Tests | Status |
 |-------|-------|--------|
 | `test_tts.py` | 10 | ✅ |
@@ -522,7 +512,6 @@
 | **M2: Code Helper** | Can write, run, and debug a "Hello World" in Python/JS |
 | **M3: Multi-Step Agent** | Completes "create file, run it, fix errors" task successfully |
 | **M4: Personality** | User laughs at least once per session 😄 |
-| **M5: Saba Mode** | Successful coach → handoff → conversation flow |
 
 ---
 
