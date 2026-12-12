@@ -20,7 +20,6 @@ A personal AI assistant that runs entirely on your machine using Ollama and Qwen
 - 🧠 **Streaming Responses** — Token-by-token display from Ollama model; answers appear progressively in the terminal
 - 🧑‍💻 **Coding Agent** — Creates, runs, and debugs Python code in a sandboxed workspace
 - 🤖 **Multi-Step Agent** — Bounded task planning with verification and retry
-- 💕 **Saba Mode** — Dating conversation coach with consent-aware behaviour
 - 🔐 **Owner Authorization** — Sensitive actions require explicit owner confirmation
 
 ## Prerequisites
@@ -211,7 +210,6 @@ Voice is treated as text input only — it never grants owner authorization.
 | `jokes` | List saved jokes |
 | `joke <situation>: <text>` | Add a custom joke |
 | `delete joke <id>` | Delete a joke |
-| `saba` | Enter Saba coaching mode |
 | `stop joking` | Enter serious mode |
 | `joke more` | Re-enable jokes |
 | `exit` / `quit` | Exit MEUTON |
@@ -248,25 +246,10 @@ Meuton automatically detects and responds in:
 | Urdu | Arabic | "آپ کیسے ہیں؟" |
 | Roman Urdu/Hindi | Latin | "kya haal hai?" |
 | Kannada | Kannada | "ನಮಸ್ತೆ, ನೀವು ಹೇಗಿದ್ದೀರ?" |
-| Telugu | Telugu | "నమస్తे, మీరు ఎలా ఉన్నారు?" |
+| Telugu | Telugu | "నమస్తే, మీరు ఎలా ఉన్నారు?" |
 | Arabic | Arabic | "مرحبا، كيف حالك؟" |
 
 Additional languages supported by the Qwen3 model will also work.
-
-## Saba Mode
-
-Dating conversation coaching:
-```
-[You]: saba
-[MEUTON] Entering Saba Coaching Mode.
-  I'll help you with dating conversation practice.
-  Topics: 'starter', 'compliment', 'invitation', 'reply', 'decline', 'quit'
-
-[Saba Coach | You]: starter
-[Saba Coach]: Saba, what's the most interesting thing that happened to you this week?
-```
-
-Saba mode is coaching only. It never impersonates you, never assumes consent, and never sends messages or makes contact through any external service.
 
 ## Project Structure
 
@@ -289,7 +272,7 @@ MEUTON/
 │   ├── actions.py           # Action engine (allowlisted Windows actions)
 │   ├── voice.py             # Local speech recognition (Whisper)
 │   ├── tts.py               # Text-to-speech (pyttsx3)
-│   ├── personality.py       # Personality engine (jokes, comebacks, Saba)
+│   ├── personality.py       # Personality engine (jokes, comebacks)
 │   ├── coding_agent.py      # Sandboxed code creation & execution
 │   └── task_planner.py      # Multi-step task planning & verification
 ├── memory/
