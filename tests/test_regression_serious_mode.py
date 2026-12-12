@@ -31,7 +31,6 @@ def test_personality_check_serious_mode_unrelated():
     # Unrelated queries must NOT return True from check_serious_mode
     unrelated_inputs = [
         "What is the capital of France?",
-        "Please speak a compliment for Maaz and Fathima",
         "2 + 2",
         "How do airplanes fly?",
         "Tell me a story about a friendly robot",

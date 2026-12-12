@@ -708,20 +708,32 @@ class TTSEngine:
         with self._playback_lock:
             self._active_wav = None
 
+    @property
+    def is_speaking(self) -> bool:
+        """Return True if TTS audio is currently synthesizing or playing."""
+        with self._playback_lock:
+            if self._active_wav is not None:
+                return True
+        with getattr(self._windows, '_proc_lock', threading.Lock()):
+            if getattr(self._windows, '_proc', None) is not None:
+                return True
+        return False
+
     def wait_for_playback(self, timeout: float = 120.0) -> None:
         """Block until the current async playback finishes or is cancelled.
 
-        This is needed because ``_play_wav_async`` returns immediately after
-        starting ``SND_ASYNC`` playback. The monitor thread clears
-        ``_active_wav`` when playback is done, so we poll until that happens.
+        Monitors both Piper WAV playback and Windows TTS process execution.
         """
         import time as _time
         deadline = _time.monotonic() + timeout
         while _time.monotonic() < deadline:
             with self._playback_lock:
-                if self._active_wav is None:
-                    return
-            _time.sleep(0.1)
+                wav_active = self._active_wav is not None
+            with getattr(self._windows, '_proc_lock', threading.Lock()):
+                win_active = getattr(self._windows, '_proc', None) is not None
+            if not wav_active and not win_active:
+                return
+            _time.sleep(0.05)
 
     # -- settings -----------------------------------------------------------
 

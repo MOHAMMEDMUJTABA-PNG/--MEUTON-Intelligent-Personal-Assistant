@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from main import MeutonApp
-from core.voice import VoiceResult, WAKE_PHRASE
+from core.voice import VoiceResult, WAKE_PHRASE, WakeResult, VoiceEngine
 
 
 def test_wake_phrase_constant():
@@ -193,3 +193,91 @@ def test_toggle_voice_mode_when_unavailable(capsys):
     assert app.voice_mode is False
     captured = capsys.readouterr().out
     assert "Voice mode unavailable" in captured
+
+
+# ─── Phase 5 wake-word detection tests ──────────────────────────────────
+
+def test_wake_phrase_plus_command():
+    """Wake phrase + command in one utterance returns command."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="Wake up, Meuton what time is it",
+            language="en",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is True
+    assert result.command == "what time is it"
+
+
+def test_wake_phrase_only():
+    """Wake phrase alone (no command) is detected with woken=True, command=None."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="Wake up, Meuton",
+            language="en",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is True
+    assert result.command is None
+
+
+def test_unrelated_speech_not_waking():
+    """Unrelated speech does not activate MEUTON."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="what time is it",
+            language="en",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is False
+    assert result.command is None
+
+
+def test_empty_transcription_error():
+    """Empty transcription with error reports error."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="",
+            language=None,
+            error="No speech detected",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is False
+    assert result.command is None
+    assert result.error == "No speech detected"
+
+
+def test_wake_phrase_without_comma():
+    """Wake phrase without comma variant is handled."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="wake up meuton tell me a joke",
+            language="en",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is True
+    assert result.command == "tell me a joke"
+
+
+def test_wake_only_without_comma():
+    """Wake phrase without comma, no command."""
+    engine = VoiceEngine()
+    engine.listen_result = MagicMock(
+        return_value=VoiceResult(
+            text="wake up meuton",
+            language="en",
+        )
+    )
+    result = engine.listen_with_wake()
+    assert result.woken is True
+    assert result.command is None

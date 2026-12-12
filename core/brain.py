@@ -18,7 +18,7 @@ class Message:
 
 IDENTITY_RESPONSE = (
     "All praise be to the Lord Allah, who created the human brain beautifully. "
-    "I am Meuton, the friend and personal assistant of Mujtaba."
+    "I am Meuton, the friend and personal assistant of Mujtaba. Mujtaba is my boss who created me."
 )
 
 

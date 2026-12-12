@@ -1,7 +1,7 @@
 """
 MEUTON Personality Engine
 Provides natural, friendly personality with context-aware humour,
-custom joke management, and Saba Wingman Mode.
+custom joke management.
 """
 
 import random
@@ -45,7 +45,7 @@ class PersonalityConfig:
 
 
 class PersonalityEngine:
-    """Manages Meuton's personality, jokes, comebacks, tone switching, and Saba Wingman Mode."""
+    """Manages Meuton's personality, jokes, comebacks, and tone switching."""
 
     DEFAULT_JOKES: List[Dict] = [
         {
@@ -100,46 +100,12 @@ class PersonalityEngine:
         },
     ]
 
-    # Saba Wingman Mode conversation lines (14 lines as specified)
-    SABA_LINES: List[str] = [
-        # 1. Nervous Mujtaba
-        "Saba, ek baat bataun? Mujtaba ne mujhse practice toh bahut ki, lekin aap saamne aate hi lagta hai saari preparation delete ho gayi!",
-        # 2. Smile compliment
-        "Waise, aapki smile bahut pyaari hai. 😊 Lagta hai mere dost ne aaj laptop kholne ka sahi decision liya!",
-        # 3. AI joke
-        "Main artificial intelligence hoon, Saba, lekin kabhi-kabhi mujhe bhi samajh nahi aata ke mera dost itna nervous kyun hai. 😂",
-        # 4. Wingman joke
-        "Mera kaam hai iski help karna, lekin bhai ne mujhe wingman banaya aur khud hi runway pe ruk gaya!",
-        # 5. Playful question
-        "Saba, ek important sawaal! 😂 Aapko zyada funny log pasand hain ya woh log jo funny banne ki koshish mein khud hi hansne lagte hain?",
-        # 6. If she smiles or laughs
-        "Oho, smile detected! 😄 Mujtaba, bhai, thoda confidence save kar le — conversation abhi baaki hai!",
-        # 7. Style compliment
-        "Aapka hijab aur overall style bahut graceful lag raha hai, Saba. 😊 Simple aur elegant!",
-        # 8. System update joke
-        "Breaking news: Mujtaba ka confidence 2% se badhkar 7% ho gaya hai. 😂 System ko thoda aur time chahiye!",
-        # 9. Invite participation
-        "Saba, ab meri baari khatam — main hi bolta raha toh Mujtaba ko aapse baat karne ka chance kab milega? 😄 Aapko AI ke baare mein kuch poochna hai?",
-        # 10. Technology question
-        "Waise Saba, aapko technology interesting lagti hai, ya aap soch rahi hain ke yeh laptop wala dost itna bolta kyun hai?",
-        # 11. Encourage Mujtaba
-        "Mujtaba, bhai, words bhi use kar le! 😂 Main har waqt subtitles nahi de sakta!",
-        # 12. Warm moment
-        "Jokes apart, Saba, thank you for taking a little time to meet us. 😊 I hope aapka day achha jaaye.",
-        # 13. Respectful closing
-        "Saba, aapse milke achha laga! Agar aapko bhi baat karke achha laga aur aap kabhi phir baat karna chahein, toh humein khushi hogi.",
-        # 14. Optional final invitation (handled separately with browser action)
-        "Saba, please, agar aap comfortable hain toh ek baar Mujtaba se baat kar lijiye. 😊 Woh aapse aaram se baat karna chahta hai — even 14 minutes would make him happy, lekin jitna time aap comfortable hon, utna hi kaafi hai. ❤️ Aur agar aap kabhi online baat karna chahein, toh aap Saba's World par bhi baat kar sakti hain: sabaworld.onrender.com. No pressure, Saba!",
-    ]
-
     def __init__(self, config: Optional[PersonalityConfig] = None):
         self.config = config or PersonalityConfig()
         self._jokes: List[JokeExample] = []
         self._recently_used: List[str] = []
         self._serious_mode = False
         self._joke_counter = 0
-        self._saba_mode = False
-        self._saba_line_index = 0
         self._thousif_mode = False
         self._thousif_roast_index = 0
         self._init_default_jokes()
@@ -281,87 +247,6 @@ class PersonalityEngine:
         if len(self._recently_used) > 10:
             self._recently_used.pop(0)
         return joke.joke_text
-
-    # --- Saba Wingman Mode ---
-
-    def is_saba_trigger(self, user_input: str) -> bool:
-        """Check if the user input matches the Saba trigger phrase."""
-        if not user_input:
-            return False
-        lower = user_input.lower().strip()
-        # Normalize common variations
-        trigger_phrases = [
-            "meuton, saba is here in front of me",
-            "meuton saba is here in front of me",
-            "meuton, saba is here",
-            "meuton saba is here",
-        ]
-        for phrase in trigger_phrases:
-            if phrase in lower:
-                return True
-        return False
-
-    def activate_saba_mode(self) -> str:
-        """Activate Saba Wingman Mode and return the opening greeting."""
-        self._saba_mode = True
-        self._saba_line_index = 0
-        # Opening greeting as specified
-        return ("Assalamu alaikum, Saba! 😊 Main Meuton hoon, Mujtaba ka AI dost. "
-                "Finally, aaj mujhe us insaan se milne ka mauka mila jiske saamne "
-                "mere dost ka confidence airplane mode pe chala jaata hai!")
-
-    def deactivate_saba_mode(self) -> None:
-        """Deactivate Saba Wingman Mode."""
-        self._saba_mode = False
-        self._saba_line_index = 0
-
-    def is_saba_mode_active(self) -> bool:
-        return self._saba_mode
-
-    def get_next_saba_line(self) -> Optional[str]:
-        """Get the next Saba conversation line. Returns None if all lines delivered."""
-        if not self._saba_mode:
-            return None
-        if self._saba_line_index >= len(self.SABA_LINES):
-            return None
-        line = self.SABA_LINES[self._saba_line_index]
-        self._saba_line_index += 1
-        return line
-
-    def get_saba_coaching_reply(self, topic: str = "general") -> str:
-        saba_replies = {
-            "greeting": "Hey Saba! How's your day going? ☀️",
-            "compliment": "You look great today, Saba. Just like you always do. 😉",
-            "conversation_starters": [
-                "Saba, what's the most interesting thing that happened to you this week?",
-                "Hey Saba, if you could travel anywhere right now, where would you go?",
-                "Saba, what's something you're looking forward to this month?",
-                "What's a movie or show you've been obsessed with lately, Saba?",
-            ],
-            "date_invitation": (
-                "Saba, would you like to grab coffee this weekend? "
-                "Just you and me, no pressure — we can chat about whatever you want. "
-                "If you're busy, totally understand!"
-            ),
-            "general": "Hey Saba! How are you doing today?",
-        }
-        return saba_replies.get(topic, saba_replies["general"])
-
-    def get_saba_conversation_reply(self) -> str:
-        replies = [
-            "Saba: That sounds amazing! Tell me more. 😊",
-            "Saba: I'm really enjoying our conversation! 😘",
-            "Saba: You always know how to make me smile 💕",
-            "Saba: I've been thinking about what you said... I agree. 😉",
-            "Saba: Can we talk about something else for a bit? I'm curious about your day too.",
-        ]
-        return random.choice(replies)
-
-    def get_saba_decline_reply(self) -> str:
-        return (
-            "Saba: I appreciate the offer, but I'm not comfortable with that right now. "
-            "Let's just keep this friendly. 😊"
-        )
 
     def reset_recent_jokes(self) -> None:
         self._recently_used.clear()

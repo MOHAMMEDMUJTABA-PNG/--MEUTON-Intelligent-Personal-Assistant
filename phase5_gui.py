@@ -13,6 +13,7 @@ import math
 import logging
 import random
 import threading
+import time
 import numpy as np
 
 from PySide6.QtWidgets import (
@@ -33,11 +34,16 @@ from PySide6.QtCore import (
 # Import MEUTON backend components
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from dotenv import load_dotenv
+load_dotenv()
+
 from core.brain import Brain
 from core.personality import PersonalityEngine
 from core.schedule_store import ScheduleStore
-from core.voice import VoiceEngine, WAKE_PHRASE
+from core.voice import VoiceEngine, WAKE_PHRASE, WakeResult
+from core.assistant_fsm import AssistantFSM, AssistantState, WAKE_GREETING, SLEEP_PHRASES
 from core.tts import TTSEngine, get_tts
+from core.actions import ActionEngine, ActionResult, ActionStatus
 from memory.memory import MemoryStore
 
 # Configure logging
@@ -104,7 +110,7 @@ class EnergyParticle:
 
 # ─── Heart + M Emblem Widget ─────────────────────────────────────────────
 class HeartMEmblem(QWidget):
-    """The animated S ♥ M emblem for MEUTON's visual identity."""
+    """The animated M emblem for MEUTON's visual identity."""
 
     def __init__(self, parent=None, size=100):
         super().__init__(parent)
@@ -186,43 +192,24 @@ class HeartMEmblem(QWidget):
         painter.setPen(QPen(QColor(0, 255, 255, max(0, glow_alpha)), 2))
         painter.drawPath(heart_path)
 
-        # Draw "S ♥ M" text clearly
-        text_color = QColor(0, 255, 255, max(100, glow_alpha))
-        painter.setPen(text_color)
-        painter.setFont(QFont("Segoe UI", int(size * 0.16), QFont.Bold))
-
-        # Draw "S"
-        painter.drawText(
-            QRect(cx - heart_size * 0.8, cy - heart_size * 0.2, heart_size * 0.6, heart_size * 0.4),
-            Qt.AlignCenter, "S"
-        )
-
-        # Draw "♥"
-        painter.drawText(
-            QRect(cx - heart_size * 0.15, cy - heart_size * 0.2, heart_size * 0.6, heart_size * 0.4),
-            Qt.AlignCenter, "♥"
-        )
-
-        # Draw "M"
-        painter.drawText(
-            QRect(cx + heart_size * 0.5, cy - heart_size * 0.2, heart_size * 0.6, heart_size * 0.4),
-            Qt.AlignCenter, "M"
-        )
+        # S ♥ M text removed per user request
 
         painter.end()
 
 
 # ─── Holographic Orb Widget ───────────────────────────────────────────────
 class HolographicOrb(QWidget):
-    """Premium holographic orb with animated rings, particles, and S ♥ M emblem."""
+    """Premium holographic orb with animated rings, particles, and emblem."""
 
     state_changed = Signal(str)
     update_level = Signal(int)
+    _callback_signal = Signal(object)
 
     def __init__(self, parent=None, voice_engine=None, tts_engine=None):
         super().__init__(parent)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self._callback_signal.connect(self._run_callback)
 
         self._state = AnimationState.SLEEPING
         self._audio_level = 0
@@ -233,8 +220,22 @@ class HolographicOrb(QWidget):
         self._breathing = 0.0
         self._breathing_direction = 0.002
         self._pending_command = ""
+        self._pending_response = ""
         self._wake_stop_event = None
         self._wake_thread = None
+        self._fsm = None
+        self._personality = None
+        self._wake_greeted = False
+        self._mic_lock = threading.Lock()
+        self._session_over = threading.Event()
+        self._in_command_flow = False
+        self._tts_speaking = False
+        self._recording_in_progress = False
+        self._post_tts_delay_ms = 500
+        self._empty_turns = 0
+        self._last_processed_text = None
+        self._last_processed_time = 0
+        self._conversation_thread = None
 
         # Initialize particles
         self._particles = []
@@ -282,6 +283,7 @@ class HolographicOrb(QWidget):
 
         self.update()
 
+    @Slot(str)
     def set_state(self, state):
         if self._state == state:
             return
@@ -308,7 +310,6 @@ class HolographicOrb(QWidget):
             self.status_label.setText("🤖 Processing...")
         elif state == AnimationState.SPEAKING:
             self.status_label.setText("🔊 Speaking...")
-            self._reset_after_speaking()
         elif state == AnimationState.ERROR:
             self.status_label.setText("⚠ Error")
             self.status_label.setStyleSheet("font-size: 18px; color: #ff6b6b; background: transparent;")
@@ -328,26 +329,103 @@ class HolographicOrb(QWidget):
             p.speed *= 2
 
     def _start_voice_detection(self):
-        """Start continuous wake-word detection in a background thread."""
+        """Start continuous wake-word detection in a background thread.
+
+        Prevents duplicate listener threads by checking the existing thread
+        and stop event before spawning a new one. The listener continues
+        running in SLEEPING state so the assistant can be awakened at any time.
+        """
         if not self._voice_engine:
             self.set_state(AnimationState.SLEEPING)
             return
 
-        # Start listening in background daemon thread
+        # Prevent duplicate threads
+        if self._wake_thread is not None and self._wake_thread.is_alive():
+            logger.warning("Wake-word detection thread already running")
+            return
+
+        # Ensure FSM is initialized
+        if self._fsm is None:
+            self._fsm = AssistantFSM()
+            self._fsm.on_transition(self._on_state_transition)
+
+        # Mark as sleeping — the wake listener stays active in this state
+        self._fsm.sleep()
+        self.set_state(AnimationState.SLEEPING)
+
+        # Create a fresh stop event for this run
         self._wake_stop_event = threading.Event()
         thread = threading.Thread(target=self._detect_wake_word, daemon=True)
-        thread.start()
         self._wake_thread = thread
+        thread.start()
+        logger.info("[DIAG] Wake-word detection thread started")
+
+    def _stop_voice_detection(self):
+        """Stop the current wake-word detection thread if running."""
+        if self._wake_stop_event is not None:
+            self._wake_stop_event.set()
+        if self._voice_engine and hasattr(self._voice_engine, 'stop'):
+            try:
+                self._voice_engine.stop()
+            except Exception:
+                pass
+        if self._wake_thread is not None and self._wake_thread.is_alive():
+            if threading.current_thread() != self._wake_thread:
+                self._wake_thread.join(timeout=2.0)
+        self._wake_thread = None
+        self._wake_stop_event = None
+
+    def _stop_conversation_loop(self):
+        """Stop the current conversation listener thread if running."""
+        if hasattr(self, '_conversation_stop_event') and self._conversation_stop_event is not None:
+            self._conversation_stop_event.set()
+        if self._voice_engine and hasattr(self._voice_engine, 'stop'):
+            try:
+                self._voice_engine.stop()
+            except Exception:
+                pass
+        if self._conversation_thread is not None and self._conversation_thread.is_alive():
+            if threading.current_thread() != self._conversation_thread:
+                self._conversation_thread.join(timeout=2.0)
+        self._conversation_thread = None
+        self._conversation_stop_event = None
+
+    @Slot(object)
+    def _run_callback(self, cb):
+        if callable(cb):
+            cb()
+
+    def _dispatch_callback(self, callback):
+        """Dispatch a callback safely to the Qt main thread via signals/slots."""
+        if isinstance(callback, str):
+            QMetaObject.invokeMethod(self, callback, Qt.QueuedConnection)
+        elif callable(callback):
+            self._callback_signal.emit(callback)
+
+    def _on_state_transition(self, old_state, new_state, payload):
+        """FSM transition callback: synchronize animation state with FSM."""
+        if new_state == AssistantState.SLEEPING:
+            self.set_state(AnimationState.SLEEPING)
+            self._wake_greeted = False
+            self._in_command_flow = False
+        elif new_state == AssistantState.AWAKE_IDLE:
+            self.set_state(AnimationState.LISTENING)
+        elif new_state == AssistantState.PROCESSING:
+            self.set_state(AnimationState.PROCESSING)
+        elif new_state == AssistantState.SPEAKING:
+            self.set_state(AnimationState.SPEAKING)
 
     def _detect_wake_word(self):
         """
         Continuous background wake-word detection loop.
 
         Keeps listening for the wake phrase and triggers the UI state machine
-        when detected. Returns to listening state after processing.
+        when detected. Exits upon wake word detection so the conversation
+        listener can take over microphone ownership without contention.
         """
         try:
             if not self._voice_engine.check_microphone():
+                logger.error("[DIAG] Microphone check failed — wake listener cannot start")
                 QMetaObject.invokeMethod(
                     self, "set_state", Qt.QueuedConnection,
                     Q_ARG(str, AnimationState.ERROR)
@@ -355,97 +433,474 @@ class HolographicOrb(QWidget):
                 return
 
             if not self._voice_engine.load_model():
+                logger.error("[DIAG] Whisper model failed to load — wake listener cannot start")
                 QMetaObject.invokeMethod(
                     self, "set_state", Qt.QueuedConnection,
                     Q_ARG(str, AnimationState.ERROR)
                 )
                 return
 
-            while not self._wake_stop_event.is_set():
-                # Ensure we're in SLEEPING state before each detection attempt
-                QMetaObject.invokeMethod(
-                    self, "set_state", Qt.QueuedConnection,
-                    Q_ARG(str, AnimationState.SLEEPING)
-                )
+            logger.info("[DIAG] Wake-word detection listener started (English-only ASR)")
 
-                # listen_with_wake blocks until recording completes or timeout
-                command = self._voice_engine.listen_with_wake(
+            while not self._wake_stop_event.is_set():
+                logger.info("[DIAG] Wake-word detection: listening for wake phrase")
+                result = self._voice_engine.listen_with_wake(
                     wake_phrase=WAKE_PHRASE,
                     seconds=None
                 )
 
                 if self._wake_stop_event.is_set():
+                    logger.info("[DIAG] Wake-word detection stopped")
                     break
 
-                if command:
-                    QMetaObject.invokeMethod(
-                        self, "_handle_wake_command", Qt.QueuedConnection,
-                        Q_ARG(str, command)
-                    )
-                    # After handling the command, the state will be set to
-                    # SPEAKING. _reset_after_speaking will restart the loop
-                    # via _start_voice_detection.
-                    return
+                if result.error:
+                    logger.warning(f"[DIAG] Listen error: {result.error}")
+                    if self._wake_stop_event.is_set():
+                        break
+                    time.sleep(0.5)
+                    continue
+
+                # Sleep command takes priority when awake
+                if result.sleep:
+                    logger.info("[DIAG] Sleep command detected — entering sleep mode")
+                    QMetaObject.invokeMethod(self, "_handle_sleep_command", Qt.QueuedConnection)
+                    continue
+
+                if result.woken:
+                    if result.command:
+                        # Wake + command in one utterance
+                        logger.info(f"[DIAG] Wake-word detected with command: '{result.command}'")
+                        QMetaObject.invokeMethod(
+                            self, "_handle_wake_command", Qt.QueuedConnection,
+                            Q_ARG(str, result.command)
+                        )
+                        break
+                    else:
+                        # Wake-only: announce wake, then enter conversation mode
+                        logger.info("[DIAG] Wake-word detected (wake only)")
+                        QMetaObject.invokeMethod(self, "_handle_wake_only", Qt.QueuedConnection)
+                        break
                 else:
-                    # No wake phrase detected, loop continues to listen again
-                    # set_state(SLEEPING) at the top of the loop handles this
+                    logger.info("[DIAG] No wake-word detected, continuing to listen")
                     continue
 
         except Exception as e:
-            logger.error(f"Wake-word detection failed: {e}")
+            logger.error(f"[DIAG] Wake-word detection failed: {e}")
             QMetaObject.invokeMethod(
                 self, "set_state", Qt.QueuedConnection,
                 Q_ARG(str, AnimationState.ERROR)
             )
+            # Auto-recovery: resume listening after a brief pause
+            QTimer.singleShot(2000, lambda: self._start_voice_detection())
 
     @Slot(str)
     def _handle_wake_command(self, command):
-        """Handle the detected wake command."""
+        """Handle wake phrase + command detected in one utterance.
+
+        Delivers the wake greeting (if not already greeted this session),
+        then processes the embedded command upon greeting completion.
+        """
+        if not command or not command.strip():
+            logger.warning("[DIAG] Wake command received but command is empty")
+            return
+        logger.info(f"[DIAG] Wake command detected: '{command}'")
+        self._stop_voice_detection()
+        self._stop_conversation_loop()
+
+        # Transition FSM: SLEEPING -> AWAKE_IDLE
+        if self._fsm:
+            self._fsm.wake({"command": command})
+
         self._pending_command = command
-        # First show wake detected animation states
+        self._wake_greeted = False
         self.set_state(AnimationState.WAKE_DETECTED)
-        QTimer.singleShot(500, lambda: self.set_state(AnimationState.ENERGY_BURST))
-        QTimer.singleShot(1200, lambda: self.set_state(AnimationState.EMBLEM_REVEAL))
-        QTimer.singleShot(1800, self._start_listening_for_command)
+        QTimer.singleShot(200, lambda: self.set_state(AnimationState.ENERGY_BURST))
+        QTimer.singleShot(400, lambda: self.set_state(AnimationState.EMBLEM_REVEAL))
+        QTimer.singleShot(500, lambda: self._deliver_wake_greeting(on_finished=self._process_command))
+
+    @Slot()
+    def _handle_wake_only(self):
+        """Handle wake phrase detected without a command.
+
+        Animates the wake sequence, delivers the greeting, then automatically
+        enters conversation mode once the greeting finishes speaking.
+        """
+        logger.info("[DIAG] _handle_wake_only triggered: transitioning to wake sequence")
+        self._stop_voice_detection()
+        self._stop_conversation_loop()
+
+        # Transition FSM: SLEEPING -> AWAKE_IDLE
+        if self._fsm:
+            self._fsm.wake()
+
+        self._wake_greeted = False
+        self.set_state(AnimationState.WAKE_DETECTED)
+        QTimer.singleShot(200, lambda: self.set_state(AnimationState.ENERGY_BURST))
+        QTimer.singleShot(400, lambda: self.set_state(AnimationState.EMBLEM_REVEAL))
+        # Deliver greeting; on greeting completion, conversation listener starts automatically
+        QTimer.singleShot(500, self._deliver_wake_greeting)
+
+    def _deliver_wake_greeting(self, on_finished=None):
+        """Speak the fixed wake greeting exactly once per wake session."""
+        if self._wake_greeted:
+            logger.info("[DIAG] Wake greeting already delivered this session, skipping")
+            if on_finished:
+                self._dispatch_callback(on_finished)
+            return
+        self._wake_greeted = True
+        logger.info("[DIAG] Delivering wake greeting")
+        callback = on_finished or self._on_wake_greeting_finished
+        self._speak_response(WAKE_GREETING, on_finished=callback)
+
+    @Slot()
+    def _on_wake_greeting_finished(self):
+        """Called automatically after TTS greeting finishes playback."""
+        logger.info("[DIAG] Wake greeting finished, automatically entering conversation mode")
+        self._start_conversation()
+
+    @Slot()
+    def _handle_sleep_command(self):
+        """Handle a sleep command: speak confirmation, enter sleep mode,
+        and restart the wake-word listener."""
+        logger.info("[DIAG] Sleep command received — preparing to sleep")
+        self._stop_conversation_loop()
+        self._stop_voice_detection()
+        self._wake_greeted = False
+        self._in_command_flow = False
+
+        def _on_sleep_finished():
+            logger.info("[DIAG] Sleep confirmation finished, entering SLEEPING and restarting wake-word detection")
+            self.set_state(AnimationState.SLEEPING)
+            if self._fsm:
+                self._fsm.sleep()
+            self._start_voice_detection()
+
+        self._speak_response("Good night, Boss! I'll keep listening.", on_finished=_on_sleep_finished)
+
+    def _record_command_utterance(self):
+        """Record a command utterance and process it.
+
+        Runs the blocking microphone recording in a background thread to
+        avoid freezing the Qt UI event loop. Checks for sleep commands.
+        """
+        def _record():
+            command = None
+            is_sleep = False
+            try:
+                if self._voice_engine:
+                    # Gate: skip if already recording
+                    if self._recording_in_progress:
+                        return
+                    self._recording_in_progress = True
+                    self._mic_lock.acquire()
+                try:
+                    result = self._voice_engine.listen_result(seconds=10)
+                finally:
+                    self._mic_lock.release()
+                    self._recording_in_progress = False
+                    text = (result.text or "").strip()
+                    if text:
+                        # Check for sleep command in the command utterance
+                        normalized = VoiceEngine.normalize_text(text).lower()
+                        for phrase in SLEEP_PHRASES:
+                            if phrase in normalized:
+                                is_sleep = True
+                                break
+                    if not is_sleep:
+                        command = text
+            except Exception as e:
+                logger.error(f"Command recording failed: {e}")
+                self._recording_in_progress = False
+                command = None
+
+            self._pending_command = command
+            self._pending_is_sleep = is_sleep
+            QMetaObject.invokeMethod(self, "_on_command_recorded", Qt.QueuedConnection)
+
+        threading.Thread(target=_record, daemon=True).start()
+
+    @Slot()
+    def _on_command_recorded(self):
+        """Called on main thread after command recording completes."""
+        is_sleep = getattr(self, '_pending_is_sleep', False)
+        if is_sleep:
+            self._handle_sleep_command()
+            return
+
+        command = getattr(self, '_pending_command', None)
+        if command and command.strip():
+            self._pending_command = command
+            self._process_command()
+        else:
+            # Empty command - do NOT trigger TTS, just return to listening
+            logger.info("Empty command detected, returning to listening state")
+            if self._fsm and not self._fsm.is_sleeping:
+                QTimer.singleShot(1000, self._start_conversation_loop)
+
+    @Slot()
+    def _process_command(self):
+        """Process the pending command through ActionEngine then Brain, and speak the response."""
+        command = self._pending_command
+        logger.info(f"[DIAG] Processing command: '{command}'")
+        self.set_state(AnimationState.PROCESSING)
+        if self._fsm:
+            self._fsm.start_processing()
+
+        parent = getattr(self, '_parent', None)
+        if parent and hasattr(parent, 'recent_chat'):
+            parent.recent_chat.setPlainText(f"[You]: {command}\n[MEUTON]: ...")
+
+        def _process():
+            try:
+                if parent and hasattr(parent, '_actions') and parent._actions:
+                    action = parent._actions.parse_command(command)
+                    if action is not None:
+                        logger.info(f"Action matched: {action.name}")
+                        result = parent._actions.execute(action, confirm=not action.requires_owner)
+                        logger.info(f"Action result: {result.status} - {result.message}")
+                        if result.status == ActionStatus.SUCCESS:
+                            response = result.message
+                        elif result.status == ActionStatus.UNAUTHORIZED:
+                            response = "Unauthorized for that action."
+                        elif result.status == ActionStatus.NOT_FOUND:
+                            response = "I couldn't find that."
+                        else:
+                            response = f"Action failed: {result.message}"
+                    elif parent and hasattr(parent, '_brain') and parent._brain:
+                        response = parent._brain.chat(command)
+                    else:
+                        response = f"Heard: {command}"
+                elif parent and hasattr(parent, '_brain') and parent._brain:
+                    response = parent._brain.chat(command)
+                else:
+                    response = f"Heard: {command}"
+            except Exception as e:
+                logger.error(f"[DIAG] Command processing error: {e}")
+                response = "Sorry, I couldn't process that."
+
+            # Thread-safe callback to main thread
+            self._pending_response = response
+            logger.info(f"[DIAG] Command processed, response: '{response}'")
+            QMetaObject.invokeMethod(self, "_on_command_processed", Qt.QueuedConnection)
+
+        threading.Thread(target=_process, daemon=True).start()
+
+    @Slot()
+    def _on_command_processed(self):
+        """Update UI with command response (called on main thread)."""
+        response = getattr(self, '_pending_response', '')
+        command = getattr(self, '_pending_command', '')
+        parent = getattr(self, '_parent', None)
+        try:
+            if parent and hasattr(parent, 'recent_chat'):
+                parent.recent_chat.setPlainText(
+                    f"[You]: {command}\n[MEUTON]: {response}"
+                )
+            logger.info(f"[DIAG] Speaking AI response: '{response[:60]}...'")
+            self._speak_response(response, on_finished=self._after_speaking)
+        except Exception as e:
+            logger.error(f"[DIAG] Error in _on_command_processed: {e}")
+            self._tts_speaking = False
+            self.set_state(AnimationState.LISTENING)
+            self._start_conversation_loop()
+
+    @Slot()
+    def _after_speaking(self):
+        """Called after TTS finishes speaking a response.
+
+        Returns to AWAKE_IDLE state and resumes conversation if still awake.
+        """
+        logger.info("[DIAG] Speech completed, resuming conversation listening")
+        if self._fsm and self._fsm.state == AssistantState.SPEAKING:
+            self._fsm.finish_speaking()
+        elif self._fsm:
+            self._fsm.idle()
+        self.set_state(AnimationState.LISTENING)
+        # Continue conversation: listen for next command
+        self._start_conversation_loop()
 
     def _start_listening_for_command(self):
-        """Transition to LISTENING state and process the command."""
+        """Process a command detected alongside the wake phrase."""
+        self._process_command()
+
+    def _start_conversation(self):
+        """Enter conversation mode: listen continuously for commands after wake."""
+        logger.info("[DIAG] _start_conversation: transitioning to LISTENING")
+        if self._fsm:
+            self._fsm.idle()
         self.set_state(AnimationState.LISTENING)
-        command = self._pending_command
+        self._start_conversation_loop()
 
-        # Process command through backend
-        try:
-            if hasattr(self, '_parent') and self._parent:
-                parent = self._parent
-                if hasattr(parent, '_brain') and parent._brain:
-                    response = parent._brain.chat(command)
-                    self._speak_response(response)
-                else:
-                    self._speak_response(f"Heard: {command}")
-            else:
-                self._speak_response(f"Heard: {command}")
-        except Exception as e:
-            logger.error(f"Command processing error: {e}")
-            self._speak_response("Sorry, I couldn't process that.")
+    def _start_conversation_loop(self):
+        """Listen for the next command while awake. Checks for sleep commands."""
+        # Don't listen while TTS is still playing
+        if self._tts_speaking:
+            logger.info("[DIAG] Conversation loop: TTS is currently speaking, retrying in 300ms")
+            QTimer.singleShot(300, self._start_conversation_loop)
+            return
 
-        self.set_state(AnimationState.SPEAKING)
-        self._reset_after_speaking()
+        # Check if we're still awake
+        if self._fsm and self._fsm.is_sleeping:
+            logger.info("[DIAG] Conversation loop: FSM is sleeping, not starting")
+            return
 
-    def _speak_response(self, text):
-        """Speak a response via TTS."""
-        if self._tts and self._tts.is_available:
+        # Prevent duplicate conversation threads
+        if self._conversation_thread is not None and self._conversation_thread.is_alive():
+            logger.info("[DIAG] Conversation thread already running, skipping")
+            return
+
+        # Ensure wake listener is definitely stopped before recording command
+        if self._wake_thread is not None and self._wake_thread.is_alive():
+            logger.warning("[DIAG] Conversation loop: wake thread still active, stopping it now")
+            self._stop_voice_detection()
+
+        self._conversation_stop_event = threading.Event()
+
+        def _listen():
             try:
-                self._tts.speak(text)
+                if not self._voice_engine:
+                    logger.error("[DIAG] Voice engine not available in conversation loop")
+                    return
+                # Gate: skip if already recording
+                if self._recording_in_progress:
+                    logger.info("[DIAG] Conversation loop: recording already in progress, will retry")
+                    QTimer.singleShot(400, self._start_conversation_loop)
+                    return
+                self._recording_in_progress = True
+                logger.info("[DIAG] Conversation loop: microphone recording started")
+                self._mic_lock.acquire()
+                try:
+                    if self._fsm and self._fsm.state != AssistantState.LISTENING:
+                        self._fsm.start_listening()
+                    result = self._voice_engine.listen_result(seconds=10)
+                finally:
+                    self._mic_lock.release()
+                self._recording_in_progress = False
+                logger.info(f"[DIAG] Conversation loop: microphone recording stopped (text='{result.text}', error='{result.error}')")
+
+                if getattr(self, '_conversation_stop_event', None) and self._conversation_stop_event.is_set():
+                    logger.info("[DIAG] Conversation loop: thread stopped via stop event")
+                    return
+
+                text = (result.text or "").strip()
+
+                # Check for sleep command
+                normalized = VoiceEngine.normalize_text(text).lower()
+                for phrase in SLEEP_PHRASES:
+                    if phrase in normalized:
+                        logger.info(f"[DIAG] Conversation loop: sleep command detected: '{phrase}'")
+                        QMetaObject.invokeMethod(self, "_handle_sleep_command", Qt.QueuedConnection)
+                        return
+
+                if text:
+                    # If user accidentally repeated wake phrase while awake, ignore wake phrase and listen again
+                    normalized_wake = VoiceEngine.normalize_text(WAKE_PHRASE).lower()
+                    if normalized == normalized_wake:
+                        logger.info("[DIAG] Wake phrase repeated while awake, continuing to listen for command")
+                        QMetaObject.invokeMethod(self, "_on_empty_command", Qt.QueuedConnection)
+                        return
+
+                    # Duplicate processing protection
+                    current_time = time.time()
+                    if (text == self._last_processed_text and 
+                        current_time - self._last_processed_time < 2.0):
+                        logger.info(f"[DIAG] Duplicate text detected, skipping: '{text}'")
+                        QMetaObject.invokeMethod(self, "_on_empty_command", Qt.QueuedConnection)
+                        return
+                    self._last_processed_text = text
+                    self._last_processed_time = current_time
+                    
+                    logger.info(f"[DIAG] Transcription accepted: '{text}'")
+                    self._pending_command = text
+                    QMetaObject.invokeMethod(self, "_process_command", Qt.QueuedConnection)
+                else:
+                    # No speech detected - do NOT trigger TTS, keep listening!
+                    logger.info("[DIAG] Transcription empty/none, returning to listening")
+                    QMetaObject.invokeMethod(self, "_on_empty_command", Qt.QueuedConnection)
             except Exception as e:
-                logger.error(f"TTS error: {e}")
+                logger.error(f"[DIAG] Conversation loop error: {e}")
+                self._recording_in_progress = False
+                QMetaObject.invokeMethod(self, "_on_listening_error", Qt.QueuedConnection,
+                                         Q_ARG(str, str(e)))
+            finally:
+                self._conversation_thread = None
+
+        # Set listening state and start recording
+        self.set_state(AnimationState.LISTENING)
+        self._conversation_thread = threading.Thread(target=_listen, daemon=True)
+        self._conversation_thread.start()
+
+    @Slot()
+    def _on_empty_command(self):
+        """Handle case when no speech was detected during conversation."""
+        if self._fsm and self._fsm.is_sleeping:
+            return
+        logger.info("[DIAG] No speech detected, continuing conversation listener")
+        self.set_state(AnimationState.LISTENING)
+        QTimer.singleShot(400, self._start_conversation_loop)
+
+    @Slot(str)
+    def _on_listening_error(self, error: str):
+        """Handle listening errors during conversation."""
+        if self._fsm and self._fsm.is_sleeping:
+            return
+        logger.error(f"[DIAG] Listening error in conversation: {error}")
+        self.set_state(AnimationState.LISTENING)
+        QTimer.singleShot(1000, self._start_conversation_loop)
+
+    def _speak_response(self, text, on_finished=None):
+        """Speak a response via TTS asynchronously and invoke on_finished when done."""
+        if not text or not str(text).strip():
+            logger.info("[DIAG] _speak_response: empty text, skipping speech")
+            if on_finished:
+                self._dispatch_callback(on_finished)
+            return
+
+        if not self._tts or not getattr(self._tts, 'is_available', False):
+            logger.warning("[DIAG] TTS not available, skipping speech")
+            self._tts_speaking = False
+            if on_finished:
+                self._dispatch_callback(on_finished)
+            return
+
+        self._tts_speaking = True
+        self.set_state(AnimationState.SPEAKING)
+        if self._fsm and self._fsm.state != AssistantState.SPEAKING:
+            self._fsm.start_speaking()
+
+        def _worker():
+            try:
+                text_str = str(text)
+                logger.info(f"[DIAG] TTS speaking started: '{text_str[:60]}...'")
+                self._tts.speak(text_str)
+                if hasattr(self._tts, 'wait_for_playback'):
+                    self._tts.wait_for_playback(timeout=30.0)
+                # Small settling delay to clear room reverb before microphone opens
+                time.sleep(0.3)
+                logger.info(f"[DIAG] TTS speaking finished: '{text_str[:60]}...'")
+            except Exception as e:
+                logger.error(f"[DIAG] TTS speaking error: {e}")
+            finally:
+                self._tts_speaking = False
+                if on_finished:
+                    self._dispatch_callback(on_finished)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _reset_after_speaking(self):
         """Reset to sleeping state after speaking and resume wake detection."""
         def _reset():
             self.set_state(AnimationState.SLEEPING)
-            # Resume continuous wake-word detection
-            self._start_voice_detection()
-        QTimer.singleShot(3000, _reset)
+            # Restart the always-on wake listener after speaking completes
+            if self._fsm:
+                self._fsm.sleep()
+            self._wake_greeted = False
+            self._in_command_flow = False
+            self._tts_speaking = False
+            parent = getattr(self, '_parent', None)
+            if parent and getattr(parent, '_voice_mode', False):
+                self._start_voice_detection()
+        QTimer.singleShot(1000, _reset)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -468,6 +923,19 @@ class HolographicOrb(QWidget):
 
     def mouseReleaseEvent(self, event):
         self._dragging = False
+
+    def cleanup(self):
+        """Stop all timers and threads for safe shutdown."""
+        # Stop any active TTS playback
+        self._tts_speaking = False
+        # Stop wake-word detection thread
+        self._stop_voice_detection()
+        # Stop animation timer
+        if hasattr(self, '_anim_timer') and self._anim_timer.isActive():
+            self._anim_timer.stop()
+        # Stop emblem timer
+        if hasattr(self, 'emblem') and self.emblem._timer.isActive():
+            self.emblem._timer.stop()
 
     def resizeEvent(self, event):
         # Reposition particles to new center
@@ -608,7 +1076,7 @@ class HolographicOrb(QWidget):
                 painter.setPen(Qt.NoPen)
                 painter.drawRoundedRect(bar_x, bar_y - bar_height / 2, bar_width, bar_height, 2, 2)
 
-        # --- Draw S ♥ M Emblem inside the orb ---
+        # --- Draw Emblem inside the orb ---
         if self._state in (AnimationState.EMBLEM_REVEAL, AnimationState.LISTENING,
                            AnimationState.PROCESSING, AnimationState.SPEAKING):
             emblem_alpha = 1.0
@@ -617,14 +1085,7 @@ class HolographicOrb(QWidget):
 
             painter.save()
             painter.setOpacity(emblem_alpha)
-            # Draw "S ♥ M" text in the center
-            text_color = QColor(0, 255, 255, 200)
-            painter.setPen(text_color)
-            painter.setFont(QFont("Segoe UI", 18, QFont.Bold))
-            painter.drawText(
-                QRect(int(cx - 60), int(cy - 12), 120, 30),
-                Qt.AlignCenter, "S ♥ M"
-            )
+            # S ♥ M text removed per user request
             painter.restore()
 
         # --- Status Label ---
@@ -637,13 +1098,21 @@ class HolographicOrb(QWidget):
 class MEUTONWorkspace(QMainWindow):
     """Full desktop application for MEUTON assistant with holographic theme."""
 
+    chat_response_signal = Signal(str)
+    backend_ready_signal = Signal()
+
     def __init__(self):
         super().__init__()
+
+        # Connect signals
+        self.chat_response_signal.connect(self._process_chat_result)
+        self.backend_ready_signal.connect(self._backend_ready)
 
         # Backend integration - will be initialized in background
         self._brain = None
         self._personality = None
         self._schedule_store = None
+        self._actions = None
         self._tts = None
         self._voice_engine = None
         self._memory_store = None
@@ -651,6 +1120,7 @@ class MEUTONWorkspace(QMainWindow):
         self._state = AnimationState.SLEEPING
         self._voice_mode = False
         self._serious_mode = False
+        self._pending_response = ""
 
         # Helper texts for empty states
         self._empty_task_text = "No tasks yet."
@@ -701,12 +1171,20 @@ class MEUTONWorkspace(QMainWindow):
     @Slot()
     def _backend_ready(self):
         """Called when backend initialization completes."""
+        # Share the workspace's initialized backend engines with the orb
+        if hasattr(self, '_orb') and self._orb:
+            self._orb._voice_engine = self._voice_engine
+            self._orb._tts = self._tts
+            # Only start wake detection if Voice Mode is already enabled
+            if self._voice_mode:
+                logger.info("[DIAG] Backend ready, starting wake-word detection thread")
+                self._orb._start_voice_detection()
+            else:
+                logger.info("[DIAG] Backend ready, voice mode disabled, wake detection NOT started")
         self._show_status("Backend initialized successfully")
         self._refresh_task_list()
         self._refresh_schedule_display()
         self._refresh_memory_display()
-        # Start continuous wake-word detection in background
-        self._orb._start_voice_detection() if hasattr(self, '_orb') and self._orb else None
 
     def _init_backend_async(self):
         """Initialize backend components in a background thread to prevent UI freeze."""
@@ -715,6 +1193,7 @@ class MEUTONWorkspace(QMainWindow):
                 self._brain = Brain()
                 self._personality = PersonalityEngine()
                 self._schedule_store = ScheduleStore()
+                self._actions = ActionEngine(owner_mode=True)
                 self._tts = get_tts()
                 self._voice_engine = VoiceEngine()
                 self._voice_engine.load_model()
@@ -723,9 +1202,8 @@ class MEUTONWorkspace(QMainWindow):
             except Exception as e:
                 logger.error(f"Backend init failed: {e}")
             finally:
-                # Signal back to main thread using call_sobject mechanism
-                from PySide6.QtCore import QTimer
-                QTimer.singleShot(0, self._backend_ready)
+                # Signal back to main thread via thread-safe Qt signal
+                self.backend_ready_signal.emit()
 
         thread = threading.Thread(target=init_backend, daemon=True)
         thread.start()
@@ -734,7 +1212,8 @@ class MEUTONWorkspace(QMainWindow):
         """Load application settings from environment variables."""
         import os
         self._serious_mode = False
-        self._voice_mode = os.getenv("MEUTON_VOICE_MODE", "false").lower() == "true"
+        # Voice mode ON by default — wake-word detection starts as soon as backend is ready
+        self._voice_mode = os.getenv("MEUTON_VOICE_MODE", "true").lower() == "true"
         self._show_status("Settings loaded")
 
     def _dark_theme(self):
@@ -793,7 +1272,7 @@ class MEUTONWorkspace(QMainWindow):
         self.tray = QSystemTrayIcon(self)
         self.tray.setToolTip("MEUTON Assistant")
 
-        # Create a custom icon with S ♥ M
+        # Create a custom icon
         icon_pixmap = QPixmap(64, 64)
         icon_pixmap.fill(Qt.transparent)
         painter = QPainter(icon_pixmap)
@@ -803,7 +1282,7 @@ class MEUTONWorkspace(QMainWindow):
         painter.drawEllipse(12, 12, 40, 40)
         painter.setPen(QColor(255, 0, 255))
         painter.setFont(QFont("Segoe UI", 14, QFont.Bold))
-        painter.drawText(18, 42, "S ♥ M")
+        painter.drawText(18, 42, "M")
         painter.end()
         self.tray.setIcon(QIcon(icon_pixmap))
 
@@ -918,7 +1397,7 @@ class MEUTONWorkspace(QMainWindow):
         btn_layout.setSpacing(10)
 
         self.btn_chat = QPushButton("Chat")
-        self.btn_chat.clicked.connect(self._start_chat)
+        self.btn_chat.clicked.connect(self._on_click_chat_page)
         btn_layout.addWidget(self.btn_chat)
 
         self.btn_voice = QPushButton("Voice Mode")
@@ -926,6 +1405,18 @@ class MEUTONWorkspace(QMainWindow):
         btn_layout.addWidget(self.btn_voice)
 
         layout.addLayout(btn_layout)
+
+        # Chat input field with Send button
+        chat_input_layout = QHBoxLayout()
+        self.chat_input = QLineEdit()
+        self.chat_input.setPlaceholderText("Type a message...")
+        self.chat_input.returnPressed.connect(self._on_send_chat)
+        chat_input_layout.addWidget(self.chat_input)
+
+        self.btn_send = QPushButton("Send")
+        self.btn_send.clicked.connect(self._on_send_chat)
+        chat_input_layout.addWidget(self.btn_send)
+        layout.addLayout(chat_input_layout)
 
         # Recent activity
         recent_label = QLabel("Recent Activity")
@@ -935,7 +1426,7 @@ class MEUTONWorkspace(QMainWindow):
         self.recent_chat = QTextEdit()
         self.recent_chat.setReadOnly(True)
         self.recent_chat.setMaximumHeight(100)
-        self.recent_chat.setPlainText("Initializing MEUTON...\nSay 'Hey Meuton' to start.")
+        self.recent_chat.setPlainText("Initializing MEUTON...\nType or speak a message.")
         layout.addWidget(self.recent_chat)
 
         layout.addStretch()
@@ -961,16 +1452,73 @@ class MEUTONWorkspace(QMainWindow):
         )
         QTimer.singleShot(50, self._animate_orb_indicator)
 
-    def _start_chat(self):
-        """Start a chat interaction."""
-        if self._brain:
-            response = self._brain.chat("Hello, MEUTON is online.")
-            self.recent_chat.setPlainText(f"[You]: Hello\n[MEUTON]: {response}")
-            self._update_state(AnimationState.SPEAKING)
-            self._speak_response(response)
-            QTimer.singleShot(3000, lambda: self._update_state(AnimationState.SLEEPING))
+    def _on_click_chat_page(self):
+        """Navigate to the Home/Chat page — does NOT send any automatic greeting."""
+        self._show_status("Chat ready. Type a message and click Send.")
+
+    def _on_send_chat(self):
+        """Send a typed message through the Brain and display the response."""
+        text = self.chat_input.text().strip()
+        if not text:
+            return
+        self.chat_input.clear()
+        
+        # Append user message to chat display
+        current = self.recent_chat.toPlainText()
+        if current:
+            self.recent_chat.setPlainText(f"{current}\n[You]: {text}\n[MEUTON]: ...")
         else:
-            self.recent_chat.setPlainText("Backend initializing... Please wait.")
+            self.recent_chat.setPlainText(f"[You]: {text}\n[MEUTON]: ...")
+
+        def _process():
+            try:
+                if self._actions:
+                    action = self._actions.parse_command(text)
+                    if action is not None:
+                        result = self._actions.execute(action, confirm=not action.requires_owner)
+                        if result.status == ActionStatus.SUCCESS:
+                            response = result.message
+                        elif result.status == ActionStatus.UNAUTHORIZED:
+                            response = "Unauthorized for that action."
+                        elif result.status == ActionStatus.NOT_FOUND:
+                            response = "I couldn't find that."
+                        else:
+                            response = f"Action failed: {result.message}"
+                    elif self._brain:
+                        response = self._brain.chat(text)
+                    else:
+                        response = "Backend not ready yet."
+                elif self._brain:
+                    response = self._brain.chat(text)
+                else:
+                    response = "Backend not ready yet."
+                if self._personality:
+                    response = self._personality.format_response(response)
+            except Exception as e:
+                logger.error(f"Chat processing error: {e}")
+                response = "Sorry, I couldn't process that."
+
+            # Thread-safe: emit signal to main thread for UI update
+            self._pending_response = response
+            self.chat_response_signal.emit(response)
+
+        threading.Thread(target=_process, daemon=True).start()
+
+    @Slot(str)
+    def _process_chat_result(self, response: str):
+        """Update UI with the chat response (called from main thread via invokeMethod)."""
+        current_text = self.recent_chat.toPlainText()
+        placeholder = "[MEUTON]: ..."
+        if placeholder in current_text:
+            current_text = current_text.replace(placeholder, f"[MEUTON]: {response}")
+        else:
+            if not current_text.endswith("\n"):
+                current_text += "\n"
+            current_text = f"{current_text}[MEUTON]: {response}"
+        self.recent_chat.setPlainText(current_text)
+        self._speak_response(response)
+        self._update_state(AnimationState.SPEAKING)
+        QTimer.singleShot(3000, lambda: self._update_state(AnimationState.SLEEPING))
 
     # ─── Tasks Page ─────────────────────────────────────────────────────
     def _create_tasks_page(self):
@@ -1253,11 +1801,28 @@ class MEUTONWorkspace(QMainWindow):
         return widget
 
     def _toggle_voice_mode(self):
+        """Enable/disable continuous wake-word detection on the orb."""
         self._voice_mode = not self._voice_mode
         self.voice_enabled.setText(
             "Disable Voice" if self._voice_mode else "Enable Voice"
         )
-        self._show_status(f"Voice mode {'enabled' if self._voice_mode else 'disabled'}")
+
+        orb = getattr(self, '_orb', None)
+        if not orb:
+            self._show_status("Orb not yet available - backend may still be initializing")
+            return
+
+        if self._voice_mode:
+            # Enable wake-word detection
+            if orb._voice_engine:
+                orb._start_voice_detection()
+                self._show_status("Voice mode enabled - listening for 'Wake up, Meuton'")
+            else:
+                self._show_status("Voice engine not available - backend may still be initializing")
+        else:
+            # Disable wake-word detection
+            orb._stop_voice_detection()
+            self._show_status("Voice mode disabled")
 
     def _check_tts(self):
         if self._tts and self._tts.is_available:
@@ -1292,10 +1857,13 @@ class MEUTONWorkspace(QMainWindow):
             self._update_state(AnimationState.ERROR)
 
     def _speak_response(self, text):
-        """Play text-to-speech."""
+        """Play text-to-speech asynchronously to avoid blocking the Qt event loop."""
         try:
             if self._tts and self._tts.is_available:
-                self._tts.speak(text)
+                if hasattr(self._tts, 'speak_async') and callable(getattr(self._tts, 'speak_async', None)):
+                    self._tts.speak_async(text)
+                else:
+                    threading.Thread(target=self._tts.speak, args=(text,), daemon=True).start()
         except Exception as e:
             logger.error(f"TTS error: {e}")
 
@@ -1328,11 +1896,12 @@ def run_phase5():
     window = MEUTONWorkspace()
     window.show()
 
-    # Create holographic orb with shared voice and TTS engines
-    voice_engine = VoiceEngine()
-    tts_engine = get_tts()
-    orb = HolographicOrb(voice_engine=voice_engine, tts_engine=tts_engine)
+    # Create holographic orb — it will use the workspace's backend engines
+    # after they are initialized async in _init_backend_async.
+    # For now, create placeholder engines; they will be replaced.
+    orb = HolographicOrb()
     orb._parent = window  # For backend access
+    window._orb = orb     # Store reference so _backend_ready can start detection
     orb.state_changed.connect(window._update_state)
     orb.show()
 

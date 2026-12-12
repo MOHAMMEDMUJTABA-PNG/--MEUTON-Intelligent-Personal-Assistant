@@ -97,9 +97,7 @@ WELCOME_MESSAGE = """
 
      joke "situation: text" - Add a custom joke
 
-     saba        - Enter Saba coaching mode
-
-     exit/quit   - Exit MEUTON
+      exit/quit   - Exit MEUTON
 
  \\---------------------------------------------------------------------------
 
@@ -115,15 +113,12 @@ WELCOME_MESSAGE = """
 
            "Open My Project", "Show me the files in my project"
 
-           "Open Saba's World" - Open sabaworld.onrender.com
 
   Coding: "Create a calculator", "Run my test script", "Show project files"
 
-  Voice:  Press ENTER to speak when in voice mode, or say "Hey Meuton"
+   Voice:  Press ENTER to speak when in voice mode, or say "Hey Meuton"
 
-   Saba:   Say "Meuton, Saba is here in front of me" to activate Wingman Mode
-
- \\===============================================================================
+  \\===============================================================================
 
 """
 
@@ -155,11 +150,9 @@ Available commands:
 
   jokes             - List saved jokes
 
-  'joke situation: text' - Add a custom joke/example
+   'joke situation: text' - Add a custom joke/example
 
-  saba              - Enter Saba coaching mode
-
-  exit / quit       - Exit MEUTON
+   exit / quit       - Exit MEUTON
 
 
 
@@ -187,7 +180,6 @@ Action commands (natural language):
 
   "Open My Project" / "Show me the files in my project"
 
-  "Open Saba's World" - Open sabaworld.onrender.com
 
 
 
@@ -207,17 +199,7 @@ Personality:
 
   Say "stop joking" to enter serious mode.
 
-  Say "joke more" to return to friendly mode.
-
-
-
-Saba Wingman Mode:
-
-  Say "Meuton, Saba is here in front of me" to activate.
-
-  Meuton will greet Saba and deliver 14 conversational lines one at a time.
-
-  Say "exit saba" or "quit saba" to exit the mode.
+   Say "joke more" to return to friendly mode.
 
 
 
@@ -249,7 +231,7 @@ class MeutonApp:
 
 
 
-        self.voice = VoiceEngine(model_size=os.getenv("MEUTON_STT_MODEL", "tiny"))
+        self.voice = VoiceEngine(model_size=os.getenv("MEUTON_STT_MODEL", "small"))
 
         self.tts = get_tts()
 
@@ -277,7 +259,6 @@ class MeutonApp:
 
         self.tts_enabled = False
 
-        self.saba_mode = False
 
 
 
@@ -324,26 +305,6 @@ class MeutonApp:
 
 
 
-                # Check for Saba trigger phrase first (highest priority)
-
-                if self.personality.is_saba_trigger(user_input):
-
-                    self._activate_saba_wingman_mode()
-
-                    continue
-
-
-
-                # If in Saba Wingman Mode, handle specially
-
-                if self.personality.is_saba_mode_active():
-
-                    self._handle_saba_wingman_mode(user_input)
-
-                    continue
-
-
-
                 if self._handle_speak_command(user_input):
                     continue
 
@@ -377,12 +338,6 @@ class MeutonApp:
 
 
                 if self._handle_joke_command(user_input):
-
-                    continue
-
-
-
-                if self._handle_saba_command(user_input):
 
                     continue
 
@@ -609,12 +564,6 @@ class MeutonApp:
 
 
 
-
-        if cmd == "saba":
-
-            self._enter_saba_mode()
-
-            return True
 
         if self._handle_speak_command(user_input):
 
@@ -1062,64 +1011,6 @@ class MeutonApp:
 
 
 
-    def _enter_saba_mode(self):
-
-        print("\n[MEUTON] Entering Saba Coaching Mode.")
-
-        print("  I'll help you with dating conversation practice.")
-
-        print("  Topics: 'starter', 'compliment', 'invitation', 'reply', 'decline', 'quit'")
-
-
-
-        while True:
-
-            try:
-
-                cmd = input("\n[Saba Coach | You]: ").strip().lower()
-
-                if cmd in ("quit", "exit", "back", "menu"):
-
-                    print("[MEUTON] Exiting Saba coaching mode.")
-
-                    break
-
-
-
-                if cmd == "starter":
-
-                    print(f"\n[Saba Coach]: {self.personality.get_saba_coaching_reply('conversation_starters')}")
-
-                elif cmd == "compliment":
-
-                    print(f"\n[Saba Coach]: {self.personality.get_saba_coaching_reply('compliment')}")
-
-                elif cmd == "invitation":
-
-                    print(f"\n[Saba Coach]: {self.personality.get_saba_coaching_reply('date_invitation')}")
-
-                elif cmd == "reply":
-
-                    print(f"\n{self.personality.get_saba_conversation_reply()}")
-
-                elif cmd == "decline":
-
-                    print(f"\n{self.personality.get_saba_decline_reply()}")
-
-                else:
-
-                    print(f"\n[Saba Coach]: {self.personality.get_saba_coaching_reply('general')}")
-
-                    print("  Available topics: starter, compliment, invitation, reply, decline")
-
-            except (KeyboardInterrupt, EOFError):
-
-                print("\n[MEUTON] Exiting Saba coaching mode.")
-
-                break
-
-
-
     def _handle_memory_command(self, user_input: str) -> bool:
 
         lower = user_input.lower().strip()
@@ -1241,78 +1132,6 @@ class MeutonApp:
             self._speak(comeback)
 
             return True
-
-        return False
-
-
-
-    def _activate_saba_wingman_mode(self):
-
-        """Activate Saba Wingman Mode and deliver the opening greeting."""
-
-        greeting = self.personality.activate_saba_mode()
-
-        print(f"\n[MEUTON]: {greeting}")
-
-        self._speak(greeting)
-
-
-
-    def _handle_saba_wingman_mode(self, user_input: str):
-
-        """Handle conversation while in Saba Wingman Mode."""
-
-        lower = user_input.lower().strip()
-
-
-
-        # Check for exit commands
-
-        if lower in ("exit saba", "quit saba", "exit", "quit", "back", "menu"):
-
-            self.personality.deactivate_saba_mode()
-
-            print("[MEUTON] Exiting Saba Wingman Mode.")
-
-            self._speak("Exiting Saba Wingman Mode.")
-
-            return
-
-
-
-        # Get next Saba line
-
-        next_line = self.personality.get_next_saba_line()
-
-        if next_line:
-
-            print(f"\n[MEUTON]: {next_line}")
-
-            self._speak(next_line)
-
-
-
-            # Check if this was the final line (index 13, the invitation with website)
-
-            if self.personality._saba_line_index >= len(self.personality.SABA_LINES):
-
-                # Offer to open the website
-
-                print("[MEUTON] Would you like me to open Saba's World now? Say 'open saba world' or 'yes' to open it.")
-
-        else:
-
-            # All lines delivered, stay in mode but allow free conversation
-
-            # For now, just acknowledge
-
-            print("[MEUTON] (All Saba lines delivered. Say 'exit saba' to return to normal mode.)")
-
-
-
-    def _handle_saba_command(self, user_input: str) -> bool:
-
-        """Handle the legacy 'saba' command for coaching mode."""
 
         return False
 

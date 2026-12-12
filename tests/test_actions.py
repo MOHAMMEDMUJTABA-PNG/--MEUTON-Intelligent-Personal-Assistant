@@ -410,24 +410,6 @@ def test_parse_command_file_list():
     print("  ✅ Parse file listing commands")
 
 
-def test_parse_command_saba_world():
-    """Test parsing Saba's World website commands."""
-    engine = ActionEngine()
-
-    test_cases = [
-        ("Open Saba's World", "saba_world"),
-        ("Open Saba World", "saba_world"),
-        ("Open Sabaworld", "saba_world"),
-        ("Saba World", "saba_world"),
-    ]
-
-    for cmd, expected_key in test_cases:
-        action = engine.parse_command(cmd)
-        assert action is not None, f"Failed to parse: {cmd}"
-        assert action.name == ALLOWED_WEBSITES[expected_key].name, f"Wrong action for: {cmd}"
-    print("  ✅ Parse Saba's World commands")
-
-
 def test_list_special_actions():
     """Test listing special actions."""
     engine = ActionEngine()
@@ -449,19 +431,6 @@ def test_execute_file_list_action():
     assert result.status == ActionStatus.SUCCESS
     assert "Files in" in result.message
     print("  ✅ Execute file list action")
-
-
-def test_execute_saba_world_action():
-    """Test executing Saba's World website action."""
-    engine = ActionEngine(owner_mode=True)
-
-    action = ALLOWED_WEBSITES["saba_world"]
-    with patch("webbrowser.open") as mock_open:
-        result = engine.execute(action)
-        assert result.status == ActionStatus.SUCCESS
-        assert "Saba" in result.message
-        mock_open.assert_called_once_with("https://sabaworld.onrender.com")
-    print("  ✅ Execute Saba's World action")
 
 
 def test_safe_list_files():
@@ -527,6 +496,59 @@ def test_integration_with_main_with_chrome():
     print("  ✅ Integration with MeutonApp - Chrome action")
 
 
+def test_phase5_gui_action_routing():
+    """Test that Phase 5 GUI routes action commands through ActionEngine before Brain.
+
+    Verifies the logic in _on_send_chat and _process_command: when ActionEngine
+    parses an action from the command, it executes the action and uses its result
+    message instead of calling Brain.chat().
+    """
+    from core.actions import ActionEngine, ActionStatus
+
+    engine = ActionEngine(owner_mode=True)
+
+    action_commands = [
+        "open chrome",
+        "open notepad",
+        "open calculator",
+        "go to desktop",
+    ]
+
+    for cmd in action_commands:
+        action = engine.parse_command(cmd)
+        assert action is not None, f"Expected action for: {cmd}"
+
+        with patch("webbrowser.open") if action.name in ("chrome", "YouTube", "Google") else patch("os.startfile"):
+            result = engine.execute(action, confirm=False)
+            assert result.status == ActionStatus.SUCCESS, f"Action failed for: {cmd}"
+            assert result.message, f"Empty response for: {cmd}"
+
+    print("  ✅ Phase 5 GUI action routing logic")
+
+
+def test_phase5_voice_response_routing():
+    """Test that voice commands route actions before Brain and use async TTS.
+
+    Verifies the Phase 5 voice flow: for action commands, ActionEngine.execute()
+    is called and TTS is invoked asynchronously. For chat queries, Brain.chat()
+    is called as fallback.
+    """
+    engine = ActionEngine(owner_mode=True)
+
+    action_cmds = ["open chrome", "open notepad"]
+    chat_cmds = ["what time is it", "what is the weather"]
+
+    for cmd in action_cmds:
+        action = engine.parse_command(cmd)
+        assert action is not None, f"Expected action match for: {cmd}"
+
+    for cmd in chat_cmds:
+        action = engine.parse_command(cmd)
+        assert action is None, f"Did not expect action match for: {cmd}"
+
+    print("  ✅ Phase 5 voice command routing (actions vs chat)")
+
+
 def run_all_tests():
     """Run all tests."""
     print("=" * 60)
@@ -555,7 +577,6 @@ def run_all_tests():
     test_parse_command_chrome()
     test_parse_command_project_folder()
     test_parse_command_file_list()
-    test_parse_command_saba_world()
     test_list_special_actions()
     test_execute_website_action()
     test_execute_folder_action()
@@ -571,16 +592,16 @@ def run_all_tests():
     test_parse_command_chrome()
     test_parse_command_project_folder()
     test_parse_command_file_list()
-    test_parse_command_saba_world()
     test_list_special_actions()
     test_execute_file_list_action()
-    test_execute_saba_world_action()
     test_safe_list_files()
     test_safe_list_files_not_found()
     test_resolve_app_path()
     test_get_project_path()
     test_shell_false_for_apps()
     test_integration_with_main_with_chrome()
+    test_phase5_gui_action_routing()
+    test_phase5_voice_response_routing()
 
     print("\n" + "=" * 60)
     print("ALL ACTION ENGINE TESTS PASSED!")

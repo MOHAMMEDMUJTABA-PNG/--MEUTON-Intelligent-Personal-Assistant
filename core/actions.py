@@ -148,13 +148,15 @@ ALLOWED_APPS = {
         action_type=ActionType.APP,
         command=_resolve_app_path("chrome") or "chrome.exe",
         description="Open Google Chrome browser",
-        patterns=[
+         patterns=[
             r"\bopen chrome\b",
             r"\blaunch chrome\b",
             r"\bstart chrome\b",
             r"\bchrome\b",
             r"\bopen browser\b",
             r"\blaunch browser\b",
+            r"\bopen the browser\b",
+            r"\bopen the chrome\b",
         ],
     ),
     "explorer": Action(
@@ -231,16 +233,6 @@ ALLOWED_WEBSITES = {
             r"\bopen github\b",
             r"\bgo to github\b",
             r"\bgithub\b",
-        ],
-    ),
-    "saba_world": Action(
-        name="Saba's World",
-        action_type=ActionType.WEBSITE,
-        command="https://sabaworld.onrender.com",
-        description="Open Saba's World website",
-        patterns=[
-            r"(open\s+)?saba'?s?\s*world",
-            r"(open\s+)?sabaworld",
         ],
     ),
 }
@@ -339,7 +331,6 @@ def discover_website_url(name: str) -> Optional[str]:
         "google": "https://www.google.com",
         "youtube": "https://www.youtube.com",
         "github": "https://github.com",
-        "saba world": "https://sabaworld.onrender.com",
         "bing": "https://bing.com",
         "duck duck go": "https://duckduckgo.com",
         "yah": "https://yah.com",

@@ -26,6 +26,24 @@ logger = logging.getLogger(__name__)
 
 WAKE_PHRASE: str = "wake up, meuton"
 
+try:
+    from core.assistant_fsm import (
+        AssistantState,
+        WAKE_GREETING,
+        SLEEP_PHRASES,
+        WAKE_PHRASE_VARIANTS,
+    )
+except ImportError:
+    AssistantState = None
+    WAKE_GREETING = "Welcome, Boss! I am here. You are my whole world. How can I assist you today?"
+    SLEEP_PHRASES = [
+        "sleep, meuton", "sleep meuton", "go to sleep, meuton",
+        "go to sleep meuton", "good night, meuton", "good night meuton",
+        "meuton, take a rest", "meuton take a rest",
+        "meuton, sleep", "meuton sleep",
+        "goodnight, meuton", "goodnight meuton",
+    ]
+
 
 @dataclass
 class VoiceResult:
@@ -34,6 +52,23 @@ class VoiceResult:
     language_probability: float = 0.0
     duration: float = 0.0
     error: Optional[str] = None
+
+
+@dataclass
+class WakeResult:
+    """Result of wake-phrase detection.
+
+    woken   — True if the wake phrase was detected in the utterance.
+    command — The command text following the wake phrase, or None if no
+              command was spoken (wake-only).  None and woken=False means
+              the wake phrase was not detected at all.
+    error   — Error message if transcription/recording failed.
+    sleep   — True if a sleep phrase was detected (e.g. "sleep, meuton").
+    """
+    woken: bool = False
+    command: Optional[str] = None
+    error: Optional[str] = None
+    sleep: bool = False
 
 
 class VoiceEngine:
@@ -50,8 +85,10 @@ class VoiceEngine:
         device=None,
     ):
         self.model_size = (
-            model_size or os.getenv("MEUTON_STT_MODEL", "base")
+            model_size or os.getenv("MEUTON_STT_MODEL", "small")
         ).strip()
+
+        self.stt_language = os.getenv("MEUTON_STT_LANGUAGE", "en").strip().lower()
 
         self.sample_rate = sample_rate
         self.channels = channels
@@ -134,7 +171,7 @@ class VoiceEngine:
         variants = re.compile(
             r"\b(?:wake\s+up\s+meuton|wake\s+up\s+mewton|"
             r"meuton|mewton|mouton|hymnuton|"
-            r"hey\s+mutant|hey\s+mewton)\b",
+            r"hey\s+mutant|hey\s+mewton|hey\s+meuton)\b",
             flags=re.IGNORECASE,
         )
 
@@ -147,6 +184,10 @@ class VoiceEngine:
             return "Meuton"
 
         return variants.sub(replace_name, text).strip()
+
+    def stop(self) -> None:
+        """Signal recording to stop early."""
+        self._stop_event.set()
 
     def record(self, seconds: Optional[float] = None) -> Optional[np.ndarray]:
         """
@@ -253,8 +294,12 @@ class VoiceEngine:
         audio: np.ndarray,
         language: Optional[str] = None,
     ) -> VoiceResult:
-        """Transcribe audio. Pass language='en', 'hi', 'ur', or 'ar'
-        to force a language; None lets Whisper detect it automatically.
+        """Transcribe audio.
+
+        For the current phase, pass ``language="en"`` to force English-only
+        transcription.  When *language* is None the caller must have set a
+        language explicitly; this method does **not** perform automatic
+        language detection.
         """
         if audio is None or len(audio) == 0:
             self.last_error = "No audio provided."
@@ -313,7 +358,14 @@ class VoiceEngine:
         seconds: Optional[float] = None,
         language: Optional[str] = None,
     ) -> VoiceResult:
-        """Record and return text plus recognition metadata."""
+        """Record and return text plus recognition metadata.
+
+        If *language* is None the value from MEUTON_STT_LANGUAGE
+        (default ``"en"``) is used.  Pass an explicit language to
+        override for specialised callers.
+        """
+        if language is None:
+            language = self.stt_language
         audio = self.record(seconds=seconds)
 
         if audio is None:
@@ -326,7 +378,13 @@ class VoiceEngine:
         seconds: Optional[float] = None,
         language: Optional[str] = None,
     ) -> str:
-        """Compatibility method: return recognized text as a string."""
+        """Compatibility method: return recognized text as a string.
+
+        Defaults to the configured STT language (English) when
+        *language* is not specified.
+        """
+        if language is None:
+            language = self.stt_language
         return self.listen_result(
             seconds=seconds,
             language=language,
@@ -336,22 +394,29 @@ class VoiceEngine:
         self,
         wake_phrase: str = WAKE_PHRASE,
         seconds: Optional[float] = None,
-    ) -> Optional[str]:
+    ) -> WakeResult:
         """
-        Listen to one utterance and return its command if the wake phrase
-        appears in the transcription.
+        Listen to one utterance and return a WakeResult indicating whether the
+        wake phrase was detected and, if so, whether a command followed.
 
-        This is NOT continuous background wake-word detection.
+        Returns WakeResult with:
+        - woken=False, command=None  → wake phrase not detected (or error)
+        - woken=True,  command=None  → wake phrase detected, no command (wake-only)
+        - woken=True,  command="..." → wake phrase + command detected
         """
-        result = self.listen_result(seconds=seconds)
+        result = self.listen_result(seconds=seconds, language=self.stt_language)
         text = result.text
 
+        if not text and result.error:
+            return WakeResult(woken=False, command=None, error=result.error)
+
         if not text:
-            return None
+            return WakeResult(woken=False, command=None)
 
         normalized_wake = self.normalize_text(wake_phrase).lower()
         normalized_text = self.normalize_text(text).lower()
 
+        # Check if wake phrase appears anywhere in the transcription
         if normalized_wake in normalized_text:
             command = re.sub(
                 re.escape(normalized_wake),
@@ -360,17 +425,46 @@ class VoiceEngine:
                 count=1,
             ).strip(" ,.!?:;-")
 
-            return command or None
+            return WakeResult(woken=True, command=command if command else None)
+
+        # Check for sleep commands (higher priority when already awake)
+        sleep_result = self._check_sleep_command(normalized_text)
+        if sleep_result:
+            return sleep_result
 
         # Also accept a normalized utterance beginning with the assistant name.
         if normalized_text.startswith("meuton "):
-            return normalized_text[len("meuton "):].strip(" ,.!?:;-") or None
+            cmd = normalized_text[len("meuton "):].strip(" ,.!?:;-") or None
+            return WakeResult(woken=True, command=cmd)
+
+        # Accept "hey meuton" / "hey meuton, ..." as a wake prefix
+        if normalized_text.startswith("hey meuton"):
+            remainder = re.sub(
+                r"^hey\s+meuton\s*", "",
+                normalized_text,
+                flags=re.IGNORECASE,
+            ).strip(" ,.!?:;-")
+            return WakeResult(woken=True, command=remainder if remainder else None)
 
         # Accept "wake up, meuton" or "wake up meuton" as a wake prefix
         if normalized_text.startswith("wake up"):
-            remainder = re.sub(r"^wake\s+up\s*,?\s*meuton\s*", "", normalized_text, flags=re.IGNORECASE).strip(" ,.!?:;-")
-            return remainder or None
+            remainder = re.sub(
+                r"^wake\s+up\s*,?\s*meuton\s*", "",
+                normalized_text,
+                flags=re.IGNORECASE,
+            ).strip(" ,.!?:;-")
+            return WakeResult(woken=True, command=remainder if remainder else None)
 
+        return WakeResult(woken=False, command=None)
+
+    def _check_sleep_command(self, normalized_text: str) -> Optional[WakeResult]:
+        """Check if the normalized text contains a sleep command.
+
+        Returns a WakeResult with sleep=True if a sleep phrase is detected.
+        """
+        for phrase in SLEEP_PHRASES:
+            if phrase in normalized_text:
+                return WakeResult(woken=False, command=None, sleep=True)
         return None
 
     @property
