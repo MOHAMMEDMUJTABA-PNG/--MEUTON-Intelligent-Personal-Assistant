@@ -45,6 +45,7 @@ from core.assistant_fsm import AssistantFSM, AssistantState, WAKE_GREETING, SLEE
 from core.tts import TTSEngine, get_tts
 from core.actions import ActionEngine, ActionResult, ActionStatus
 from memory.memory import MemoryStore
+from core.moneyman_integration import MoneyManIntegration
 
 # Configure logging
 logging.basicConfig(
@@ -1116,6 +1117,7 @@ class MEUTONWorkspace(QMainWindow):
         self._tts = None
         self._voice_engine = None
         self._memory_store = None
+        self._moneyman = None
 
         self._state = AnimationState.SLEEPING
         self._voice_mode = False
@@ -1198,6 +1200,11 @@ class MEUTONWorkspace(QMainWindow):
                 self._voice_engine = VoiceEngine()
                 self._voice_engine.load_model()
                 self._memory_store = MemoryStore()
+                self._moneyman = MoneyManIntegration()
+                # Wire up MoneyMan callbacks for GUI updates
+                self._moneyman.on_status_change = self._on_moneyman_status_change
+                self._moneyman.on_analysis_progress = self._on_moneyman_progress
+                self._moneyman.on_analysis_complete = self._on_moneyman_complete
                 logger.info("Backend initialization complete")
             except Exception as e:
                 logger.error(f"Backend init failed: {e}")
@@ -1323,6 +1330,10 @@ class MEUTONWorkspace(QMainWindow):
         self.btn_memory.setProperty("nav", True)
         self.btn_memory.clicked.connect(lambda: self.set_page("memory"))
 
+        self.btn_moneyman = QPushButton("📈")
+        self.btn_moneyman.setProperty("nav", True)
+        self.btn_moneyman.clicked.connect(lambda: self.set_page("moneyman"))
+
         self.btn_settings = QPushButton("⚙️")
         self.btn_settings.setProperty("nav", True)
         self.btn_settings.clicked.connect(lambda: self.set_page("settings"))
@@ -1331,6 +1342,7 @@ class MEUTONWorkspace(QMainWindow):
         nav_layout.addWidget(self.btn_tasks)
         nav_layout.addWidget(self.btn_schedule)
         nav_layout.addWidget(self.btn_memory)
+        nav_layout.addWidget(self.btn_moneyman)
         nav_layout.addWidget(self.btn_settings)
         nav_layout.addStretch()
 
@@ -1348,6 +1360,9 @@ class MEUTONWorkspace(QMainWindow):
 
         self._pages["memory"] = self._create_memory_page()
         self._stack_layout.addWidget(self._pages["memory"])
+
+        self._pages["moneyman"] = self._create_moneyman_page()
+        self._stack_layout.addWidget(self._pages["moneyman"])
 
         self._pages["settings"] = self._create_settings_page()
         self._stack_layout.addWidget(self._pages["settings"])
@@ -1747,6 +1762,166 @@ class MEUTONWorkspace(QMainWindow):
             self._show_status(f"Memory saved: {text[:50]}...")
         except Exception as e:
             self._show_status(f"Error saving memory: {str(e)}")
+
+    # ─── MoneyMan Page ────────────────────────────────────────────────────
+    def _create_moneyman_page(self):
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(30, 30, 30, 30)
+        layout.setSpacing(15)
+
+        title = QLabel("📈 MoneyMan - Stock Analysis")
+        title.setObjectName("title")
+        layout.addWidget(title)
+
+        # Activation status
+        self.mm_status_label = QLabel("MoneyMan: Inactive")
+        self.mm_status_label.setStyleSheet(
+            "font-size: 16px; font-weight: 500; color: #ff6b6b;"
+        )
+        layout.addWidget(self.mm_status_label)
+
+        # Selected tickers
+        self.mm_tickers_label = QLabel("Tickers: —")
+        self.mm_tickers_label.setStyleSheet("font-size: 14px; color: #888888;")
+        layout.addWidget(self.mm_tickers_label)
+
+        # Analysis status
+        self.mm_progress_label = QLabel("Status: Ready")
+        self.mm_progress_label.setStyleSheet("font-size: 14px; color: #888888;")
+        layout.addWidget(self.mm_progress_label)
+
+        # Analysis output
+        self.mm_output = QTextEdit()
+        self.mm_output.setReadOnly(True)
+        self.mm_output.setMaximumHeight(300)
+        self.mm_output.setPlaceholderText("Stock analysis results will appear here...")
+        layout.addWidget(self.mm_output)
+
+        # Quick input
+        input_layout = QHBoxLayout()
+        self.mm_input = QLineEdit()
+        self.mm_input.setPlaceholderText("Enter stock query (e.g., 'Analyze Apple')...")
+        self.mm_input.returnPressed.connect(self._on_moneyman_send)
+        input_layout.addWidget(self.mm_input)
+
+        self.mm_send_btn = QPushButton("Analyze")
+        self.mm_send_btn.clicked.connect(self._on_moneyman_send)
+        input_layout.addWidget(self.mm_send_btn)
+        layout.addLayout(input_layout)
+
+        # Activation hint
+        hint = QLabel(
+            "Say 'Money Man activate' to enable stock analysis mode. "
+            "Then ask about stocks, markets, or trends."
+        )
+        hint.setStyleSheet("color: #666666; font-size: 12px;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        layout.addStretch()
+        return widget
+
+    def _on_moneyman_status_change(self, active: bool):
+        """Called when MoneyMan activation state changes."""
+        if active:
+            self.mm_status_label.setText("MoneyMan: Active")
+            self.mm_status_label.setStyleSheet(
+                "font-size: 16px; font-weight: 500; color: #00d4aa;"
+            )
+        else:
+            self.mm_status_label.setText("MoneyMan: Inactive")
+            self.mm_status_label.setStyleSheet(
+                "font-size: 16px; font-weight: 500; color: #ff6b6b;"
+            )
+        self._refresh_moneyman_status()
+
+    def _on_moneyman_progress(self, message: str):
+        """Called during analysis progress."""
+        self.mm_progress_label.setText(f"Status: {message}")
+
+    def _on_moneyman_complete(self, result):
+        """Called when analysis completes."""
+        self.mm_progress_label.setText("Status: Complete")
+        if result.detailed:
+            self.mm_output.setPlainText(result.detailed)
+        if result.ticker:
+            self.mm_tickers_label.setText(f"Tickers: {', '.join(result.ticker if isinstance(result.ticker, list) else [result.ticker])}")
+
+    def _refresh_moneyman_status(self):
+        """Refresh MoneyMan status display from the integration module."""
+        if not self._moneyman:
+            return
+        status = self._moneyman.get_status()
+        if status["active"]:
+            self.mm_status_label.setText("MoneyMan: Active")
+            self.mm_status_label.setStyleSheet(
+                "font-size: 16px; font-weight: 500; color: #00d4aa;"
+            )
+        else:
+            self.mm_status_label.setText("MoneyMan: Inactive")
+            self.mm_status_label.setStyleSheet(
+                "font-size: 16px; font-weight: 500; color: #ff6b6b;"
+            )
+        available = "Available" if status["available"] else "Unavailable"
+        self.mm_progress_label.setText(f"TradingAgents: {available}")
+
+    def _on_moneyman_send(self):
+        """Handle MoneyMan query input from the GUI."""
+        text = self.mm_input.text().strip()
+        if not text:
+            return
+        self.mm_input.clear()
+
+        if not self._moneyman or not self._moneyman.is_active:
+            self.mm_output.setPlainText(
+                "MoneyMan is not active. Say 'Money Man activate' to enable stock analysis."
+            )
+            return
+
+        # Check for stock intent
+        if not self._moneyman.detect_stock_intent(text):
+            self.mm_output.setPlainText(
+                "That doesn't appear to be a stock-market query. "
+                "Try: 'Analyze Apple' or 'What's today's market trend?'"
+            )
+            return
+
+        def _run():
+            try:
+                result = self._moneyman.handle_stock_query(text)
+                if result.success:
+                    QMetaObject.invokeMethod(
+                        self, "_on_moneyman_result", Qt.QueuedConnection,
+                        Q_ARG(str, result.response),
+                        Q_ARG(str, result.detailed),
+                    )
+                else:
+                    QMetaObject.invokeMethod(
+                        self, "_on_moneyman_error", Qt.QueuedConnection,
+                        Q_ARG(str, result.response),
+                    )
+            except Exception as exc:
+                logger.error(f"MoneyMan GUI query failed: {exc}")
+                QMetaObject.invokeMethod(
+                    self, "_on_moneyman_error", Qt.QueuedConnection,
+                    Q_ARG(str, f"Analysis failed: {exc}"),
+                )
+
+        threading.Thread(target=_run, daemon=True).start()
+
+    @Slot(str, str)
+    def _on_moneyman_result(self, spoken: str, detailed: str):
+        """Display MoneyMan result on the GUI (main thread)."""
+        self.mm_output.setPlainText(detailed)
+        self.mm_progress_label.setText("Status: Complete")
+        self._show_status(f"MoneyMan: {spoken[:80]}")
+
+    @Slot(str)
+    def _on_moneyman_error(self, message: str):
+        """Display MoneyMan error on the GUI (main thread)."""
+        self.mm_output.setPlainText(message)
+        self.mm_progress_label.setText("Status: Error")
 
     # ─── Settings Page ──────────────────────────────────────────────────
     def _create_settings_page(self):

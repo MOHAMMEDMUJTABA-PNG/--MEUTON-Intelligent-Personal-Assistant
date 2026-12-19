@@ -16,6 +16,8 @@ import sys
 
 import re
 
+import threading
+
 import argparse
 
 from typing import List, Optional
@@ -39,6 +41,8 @@ from core.task_planner import TaskPlanner
 from memory.memory import MemoryStore, Memory
 
 from core.schedule_store import ScheduleStore
+
+from core.moneyman_integration import MoneyManIntegration
 
 
 
@@ -99,6 +103,12 @@ WELCOME_MESSAGE = """
 
       exit/quit   - Exit MEUTON
 
+   money man activate   - Activate MoneyMan stock analysis mode
+   money man deactivate - Deactivate MoneyMan mode
+
+   Stock commands (when MoneyMan is active):
+   "Analyze Apple", "What's today's market trend?", "Compare Apple and NVIDIA"
+
  \\---------------------------------------------------------------------------
 
   Memory: Say "Remember that..." to save personal info
@@ -153,6 +163,12 @@ Available commands:
    'joke situation: text' - Add a custom joke/example
 
    exit / quit       - Exit MEUTON
+
+   money man activate   - Activate MoneyMan stock analysis mode
+   money man deactivate - Deactivate MoneyMan mode
+
+   Stock commands (MoneyMan mode required):
+   "Analyze Apple", "What's today's market trend?", "Compare Apple and NVIDIA"
 
 
 
@@ -251,6 +267,7 @@ class MeutonApp:
 
         self.schedule_store = ScheduleStore(db_path=self.db_path)
 
+        self.moneyman = MoneyManIntegration()
 
 
         self.running = True
@@ -304,6 +321,29 @@ class MeutonApp:
                     print(f"[You]: {user_input}")
 
 
+
+                # ── MoneyMan activation/deactivation detection ───────────
+                # Check for activation (works regardless of MoneyMan state)
+                mm_response = self.moneyman.detect_activation(user_input)
+                if mm_response:
+                    print(f"[MEUTON]: {mm_response}")
+                    self._speak(mm_response)
+                    continue
+
+                # If MoneyMan is active, check for deactivation first
+                if self.moneyman.is_active:
+                    mm_response = self.moneyman.detect_deactivation(user_input)
+                    if mm_response:
+                        print(f"[MEUTON]: {mm_response}")
+                        self._speak(mm_response)
+                        continue
+
+                    # Route stock-market queries to MoneyMan
+                    if self.moneyman.detect_stock_intent(user_input):
+                        self._handle_moneyman_query(user_input)
+                        continue
+
+                # ── Normal MEUTON command handling ───────────────────────
 
                 if self._handle_speak_command(user_input):
                     continue
@@ -1290,6 +1330,39 @@ class MeutonApp:
 
 
         return True
+
+
+
+    def _handle_moneyman_query(self, user_input: str) -> None:
+        """Route a stock-market query to MoneyMan/TradingAgents.
+
+        Runs the TradingAgents graph on a background thread so MEUTON's
+        voice interface stays responsive. The result is spoken through
+        MEUTON's TTS and printed to the console.
+        """
+        tickers = self.moneyman.extract_tickers(user_input)
+        ticker_display = ", ".join(tickers) if tickers else "the market"
+
+        def _run():
+            try:
+                result = self.moneyman.handle_stock_query(user_input)
+
+                if result.success:
+                    print(f"\n[MONEYMAN] {result.response}")
+                    if result.detailed:
+                        print(f"[DETAILS]\n{result.detailed[:500]}...")
+                    self._speak(result.response)
+                else:
+                    print(f"\n[MONEYMAN ERROR] {result.response}")
+                    self._speak(result.response)
+
+            except Exception as exc:
+                logger.error(f"MoneyMan query failed: {exc}")
+                error_msg = "I couldn't complete the stock analysis. Please try again."
+                print(f"\n[MONEYMAN ERROR] {error_msg}")
+                self._speak(error_msg)
+
+        threading.Thread(target=_run, daemon=True).start()
 
 
 
